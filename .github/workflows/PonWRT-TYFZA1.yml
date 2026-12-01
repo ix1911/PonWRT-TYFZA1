@@ -5,6 +5,8 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （说明：定时自动编译读取下方 env；手动 Run workflow 菜单均为明确参数，默认与下方 env 保持一致，提交前可直接切换）
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
+# （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -1280,7 +1282,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tyfza1/sources/openwrt/dl
-          key: tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-${{ hashFiles('tyfza1/port/sources.lock.json', 'tyfza1/configs/feeds.conf', 'tyfza1/configs/*.config') }}
+          key: tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-${{ hashFiles('tyfza1/port/sources.lock.json', 'tyfza1/configs/feeds.conf', 'tyfza1/configs/*config*') }}
           restore-keys: |
             tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-
             tyfza1-dl-${{ steps.init.outputs.variants_slug }}-
@@ -1300,6 +1302,7 @@ jobs:
         timeout-minutes: 15
         working-directory: ./tyfza1/sources/openwrt
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SECRET_LOGIN_PASS: ${{ secrets.ROUTER_LOGIN_PASS }}
         run: |
           set -euo pipefail
@@ -1312,6 +1315,18 @@ jobs:
           [ -f "$FEEDS_CONF" ] || FEEDS_CONF="feeds.conf.default"
           [ -f "$FEEDS_CONF" ] || touch "$FEEDS_CONF"
           sed -i 's/\r$//' "$FEEDS_CONF"
+
+          # 通用规范化函数：修正从 feeds/ 或外部仓库迁入 package/ 后的相对 include 路径（luci.mk / meson.mk / lang/*.mk）
+          normalize_local_makefile() {
+            local mk="$1"
+            [ -f "$mk" ] || return 0
+            sed -i 's/\r$//' "$mk"
+            sed -i -E \
+              -e 's|^([[:space:]]*include[[:space:]]+)(\.\./)+luci\.mk\b|\1$(TOPDIR)/feeds/luci/luci.mk|' \
+              -e 's|^([[:space:]]*include[[:space:]]+)(\.\./)+(devel/meson/meson\.mk)\b|\1$(TOPDIR)/feeds/packages/\3|' \
+              -e 's|^([[:space:]]*include[[:space:]]+)(\.\./)+(lang/[a-zA-Z0-9._/-]+\.mk)\b|\1$(TOPDIR)/feeds/packages/\3|' \
+              "$mk"
+          }
 
           # 1) 注入并修补 Nikki Feed（移除源码版 mihomo，改用预置 arm64 Alpha-Smart 核心）
           if [ "$NEED_NIKKI" = "true" ]; then
@@ -1330,7 +1345,7 @@ jobs:
             done
 
             rm -rf feeds/nikki/mihomo feeds/nikki/mihomo-*
-            [ -f feeds/nikki/nikki/Makefile ] && sed -i -E 's/\+mihomo(-[a-zA-Z0-9_-]+)?([[:space:]]|\\|$)/\2/g' feeds/nikki/nikki/Makefile
+            find feeds/nikki -name Makefile -exec sed -i -E 's/\+mihomo(-[a-zA-Z0-9_-]+)?([[:space:]]|\\|$)/\2/g' {} +
             if [ "${EXCLUDE_YQ:-false}" = "true" ]; then
               echo "::warning::已侦测到显式排除 -yq，将同步剔除 feeds/nikki 中的 +yq 依赖（请自行确保运行期配置兼容）"
               find feeds/nikki -name Makefile -exec sed -i -E 's/[[:space:]]*\+yq\b//g' {} +
@@ -1338,9 +1353,25 @@ jobs:
             rm -rf feeds/packages/net/mihomo feeds/packages/net/mihomo-*
           fi
 
-          # 2) 清理旧版 rtp2httpd（防止与 stackia 原生 C 版冲突）
+          # 2) 清理旧版 rtp2httpd 并提前集成 stackia 原生 C 版及其 LuCI 界面（同步规范化相对 include 路径）
           if [ "$NEED_RTP2HTTPD" = "true" ]; then
-            rm -rf feeds/packages/net/rtp2httpd feeds/luci/applications/luci-app-rtp2httpd
+            rm -rf feeds/packages/net/rtp2httpd feeds/luci/applications/luci-app-rtp2httpd \
+              package/feeds/packages/rtp2httpd package/feeds/luci/luci-app-rtp2httpd \
+              package/rtp2httpd package/luci-app-rtp2httpd
+            if [ ! -d /tmp/rtp2httpd/openwrt-support/rtp2httpd ] || [ ! -d /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd ]; then
+              echo "::error::rtp2httpd 仓库目录结构异常，未找到 openwrt-support/rtp2httpd 或 luci-app-rtp2httpd！"
+              ls -la /tmp/rtp2httpd /tmp/rtp2httpd/openwrt-support 2>/dev/null || true
+              exit 1
+            fi
+            mkdir -p package
+            cp -rf /tmp/rtp2httpd/openwrt-support/rtp2httpd package/rtp2httpd
+            cp -rf /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd package/luci-app-rtp2httpd
+            [ -f package/rtp2httpd/Makefile.versioned ] && mv -f package/rtp2httpd/Makefile.versioned package/rtp2httpd/Makefile
+            [ -f package/luci-app-rtp2httpd/Makefile.versioned ] && mv -f package/luci-app-rtp2httpd/Makefile.versioned package/luci-app-rtp2httpd/Makefile
+            normalize_local_makefile package/rtp2httpd/Makefile
+            normalize_local_makefile package/luci-app-rtp2httpd/Makefile
+            rm -rf /tmp/rtp2httpd
+            echo "[OK] 已集成并规范化 package/rtp2httpd 与 package/luci-app-rtp2httpd"
           fi
 
           # 3) 检测并自动兜底拉取 luci-theme-argon（兼容上游 OpenWrt 官方 LuCI Feed 未内置 Argon 的场景）
@@ -1357,70 +1388,102 @@ jobs:
                 sleep $((attempt * 4))
               done
               rm -rf package/luci-theme-argon/.git
-              if [ -f package/luci-theme-argon/Makefile ]; then
-                sed -i -E 's|^([[:space:]]*include[[:space:]]+)(\.\./)+luci\.mk|\1$(TOPDIR)/feeds/luci/luci.mk|' package/luci-theme-argon/Makefile
-              fi
-              echo "[OK] 已安装 package/luci-theme-argon"
+              normalize_local_makefile package/luci-theme-argon/Makefile
+              echo "[OK] 已安装并规范化 package/luci-theme-argon"
             fi
             find feeds/luci/collections/ -name "Makefile" -exec sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' {} + || true
           fi
 
-          # 刷新索引并安装新增 Feed 套件（不重新覆盖上游锁定提交）
+          # 4) 仅刷新本地索引（不拉远端覆盖锁定提交），随后先补齐缺失的 yq 与外部 Pro 套件再统一 feeds install
           ./scripts/feeds update -i
-          ./scripts/feeds install -a
 
+          PREBUILT_YQ_USED="false"
           if [ "$NEED_NIKKI" = "true" ]; then
-            ./scripts/feeds install -a -f -p nikki || true
             if [ "${EXCLUDE_YQ:-false}" = "true" ]; then
               echo "::warning::已依用户设置 (-yq) 略过 yq 存在性强校验"
-            elif ! grep -qE '^Package:[[:space:]]*yq$' feeds/*.index 2>/dev/null \
-              && [ -z "$(find -L feeds package -maxdepth 6 -type f -path '*/yq/Makefile' -print -quit 2>/dev/null)" ]; then
-              echo "::error::未在当前 Feeds 中找到 yq 套件（Nikki 运行期强依赖 yq）！请检查上游 packages feed，或在 PRO_MODULES 新增 -yq 强制略过。"
-              exit 1
+            elif grep -qE '^Package:[[:space:]]*yq$' feeds/*.index 2>/dev/null \
+              || [ -n "$(find -L feeds package -maxdepth 6 -type f -path '*/yq/Makefile' -print -quit 2>/dev/null)" ]; then
+              echo "[OK] 已确认上游 Feeds 存在 yq 套件，Nikki 运行期依赖完整"
             else
-              echo "[OK] 已确认 Feeds 存在 yq 套件，Nikki 运行期依赖完整"
-            fi
+              echo "[INFO] 上游 Feeds 未收录 yq（PonWRT-TYFZA1 锁定 OpenWrt 源默认不含 yq），自动拉取官方 mikefarah/yq (${TARGET_ARCH_VAL:-arm64}) 并封装为原生 package/yq 套件..."
+              YQ_ARCH="${TARGET_ARCH_VAL:-arm64}"
+              rm -rf package/yq
+              mkdir -p package/yq/files
 
-            # 为 scripts/rstrip.sh 严格加入 mihomo* 白名单，防止 strip 破坏 UPX -9 压缩后的二进制
-            if [ -f scripts/rstrip.sh ]; then
-              python3 - << 'PYEOF'
-          import re
+              YQ_TAG=""
+              YQ_URL=""
+              YQ_API_J=$(curl -fsSL --retry 3 --connect-timeout 10 --max-time 30 \
+                -H "Accept: application/vnd.github+json" -H "Authorization: Bearer ${GH_TOKEN}" \
+                https://api.github.com/repos/mikefarah/yq/releases/latest 2>/dev/null || true)
+              if [ -n "$YQ_API_J" ]; then
+                YQ_TAG=$(printf '%s\n' "$YQ_API_J" | jq -r '.tag_name // empty' 2>/dev/null | tr -d '[:space:]' || true)
+                YQ_URL=$(printf '%s\n' "$YQ_API_J" | jq -r --arg name "yq_linux_${YQ_ARCH}" '.assets[]? | select(.name == $name) | .browser_download_url' 2>/dev/null | awk 'NR==1' || true)
+              fi
+              if [ -z "$YQ_URL" ] || [ "$YQ_URL" = "null" ]; then
+                YQ_URL="https://github.com/mikefarah/yq/releases/latest/download/yq_linux_${YQ_ARCH}"
+                if [ -z "$YQ_TAG" ]; then
+                  EFF_URL=$(curl -fsSLI --retry 2 --connect-timeout 10 --max-time 20 -o /dev/null -w '%{url_effective}' https://github.com/mikefarah/yq/releases/latest 2>/dev/null || true)
+                  YQ_TAG="${EFF_URL##*/}"
+                fi
+              fi
+
+              YQ_VER="${YQ_TAG#v}"
+              if [[ ! "$YQ_VER" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+                YQ_VER="4.45.4"
+              fi
+
+              echo "下载 yq (${YQ_VER} / ${YQ_ARCH}): ${YQ_URL}"
+              curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 --speed-limit 1024 --speed-time 30 \
+                -o package/yq/files/yq "$YQ_URL"
+              [ -s package/yq/files/yq ] && file package/yq/files/yq | grep -qiE "ELF.*(aarch64|arm64)" \
+                || { echo "::error::下载的 yq (${YQ_ARCH}) 二进制 ELF 校验失败！"; exit 1; }
+              chmod 0755 package/yq/files/yq
+
+              python3 - "$YQ_VER" << 'PYEOF'
           import sys
 
-          path = "scripts/rstrip.sh"
-          content = open(path, "r", encoding="utf-8").read()
-          if "mihomo*" in content:
-              sys.exit(0)
-          new_content, n = re.subn(r'(find\s+"?\$\{?TARGETS\}?"?(?:[^\n]|\\\n)*?\s-type\s+f)\b', r'\1 ! -name "mihomo*"', content)
-          if n == 0:
-              new_content, n = re.subn(
-                  r'(while\s+read(?:\s+-r)?\s+([A-Za-z_][A-Za-z0-9_]*)\b[^\n]*(?:;\s*|\n\s*)do\n)',
-                  r'\1\t\tcase "${\2}" in *mihomo*) echo "$SELF: ${\2}: skipped (mihomo* whitelist)"; continue ;; esac\n',
-                  content,
-              )
-          if n == 0:
-              print("::error::scripts/rstrip.sh 白名单规则套用失败！为避免 strip 破坏 UPX 压缩后的 mihomo 核心，已安全中止编译。", file=sys.stderr)
-              sys.exit(1)
-          open(path, "w", encoding="utf-8").write(new_content)
-          print(f"[OK] scripts/rstrip.sh 已加入 mihomo* 白名单 ({n} 处)")
+          ver = sys.argv[1]
+          makefile = (
+              "include $(TOPDIR)/rules.mk\n\n"
+              "PKG_NAME:=yq\n"
+              f"PKG_VERSION:={ver}\n"
+              "PKG_RELEASE:=1\n\n"
+              "PKG_LICENSE:=MIT\n"
+              "PKG_MAINTAINER:=PonWRT-TYFZA1 Auto-Fallback\n\n"
+              "include $(INCLUDE_DIR)/package.mk\n\n"
+              "define Package/yq\n"
+              "  SECTION:=utils\n"
+              "  CATEGORY:=Utilities\n"
+              "  TITLE:=Portable command-line YAML/JSON/XML processor (prebuilt arm64)\n"
+              "  URL:=https://github.com/mikefarah/yq\n"
+              "endef\n\n"
+              "define Package/yq/description\n"
+              "  yq is a lightweight and portable command-line YAML, JSON and XML processor.\n"
+              "endef\n\n"
+              "define Build/Prepare\n"
+              "\tmkdir -p $(PKG_BUILD_DIR)\n"
+              "endef\n\n"
+              "define Build/Configure\n"
+              "endef\n\n"
+              "define Build/Compile\n"
+              "endef\n\n"
+              "STRIP:=:\n"
+              "RSTRIP:=:\n\n"
+              "define Package/yq/install\n"
+              "\t$(INSTALL_DIR) $(1)/usr/bin\n"
+              "\t$(INSTALL_BIN) ./files/yq $(1)/usr/bin/yq\n"
+              "endef\n\n"
+              "$(eval $(call BuildPackage,yq))\n"
+          )
+          open("package/yq/Makefile", "w", encoding="utf-8", newline="\n").write(makefile)
           PYEOF
+              PREBUILT_YQ_USED="true"
+              ls -lh package/yq/files/yq
+              echo "[OK] 已自动封装原生套件 package/yq (v${YQ_VER}, arm64 静态二进制，免 Go 工具链编译冲突)"
             fi
           fi
 
-          # 4) 集成 rtp2httpd 原生 C 版及其 LuCI 界面
-          if [ "$NEED_RTP2HTTPD" = "true" ]; then
-            rm -rf package/feeds/packages/rtp2httpd package/feeds/luci/luci-app-rtp2httpd \
-              package/rtp2httpd package/luci-app-rtp2httpd
-            mkdir -p package
-            cp -rf /tmp/rtp2httpd/openwrt-support/rtp2httpd package/rtp2httpd
-            cp -rf /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd package/luci-app-rtp2httpd
-            [ -f package/rtp2httpd/Makefile.versioned ] && mv -f package/rtp2httpd/Makefile.versioned package/rtp2httpd/Makefile
-            [ -f package/luci-app-rtp2httpd/Makefile.versioned ] && mv -f package/luci-app-rtp2httpd/Makefile.versioned package/luci-app-rtp2httpd/Makefile
-            rm -rf /tmp/rtp2httpd
-            echo "[OK] 已集成 rtp2httpd 与 luci-app-rtp2httpd"
-          fi
-
-          # 5) 集成 EXTRA_PRO_MODULES 中的第三方 Git 仓库插件
+          # 5) 集成 EXTRA_PRO_MODULES 中的第三方 Git 仓库插件（放在 feeds install 前以便统一解析依赖）
           if [ "$NEED_PRO" = "true" ] && [ "$EN_PRO_PLG" = "Y" ]; then
             python3 - << 'PYEOF'
           import hashlib
@@ -1447,6 +1510,8 @@ jobs:
               if os.path.isfile(mk):
                   t = open(mk, "r", encoding="utf-8", errors="ignore").read().replace("\r\n", "\n")
                   t = re.sub(r'^([ \t]*include[ \t]+)(?:\.\./)+luci\.mk\b', r'\1$(TOPDIR)/feeds/luci/luci.mk', t, flags=re.M)
+                  t = re.sub(r'^([ \t]*include[ \t]+)(?:\.\./)+(devel/meson/meson\.mk)\b', r'\1$(TOPDIR)/feeds/packages/\2', t, flags=re.M)
+                  t = re.sub(r'^([ \t]*include[ \t]+)(?:\.\./)+(lang/[a-zA-Z0-9._/-]+\.mk)\b', r'\1$(TOPDIR)/feeds/packages/\2', t, flags=re.M)
                   open(mk, "w", encoding="utf-8", newline="\n").write(t)
               rdir = os.path.join(pkg_dir, "root")
               if os.path.isdir(rdir):
@@ -1509,6 +1574,42 @@ jobs:
               print(f"[OK][扩展 Pro 插件] 已安装 {pkg} -> {installed}")
           PYEOF
           fi
+
+          # 安装全部 Feed 套件（此时 package/yq、package/luci-theme-argon、package/rtp2httpd 均已就位）
+          ./scripts/feeds install -a
+          if [ "$NEED_NIKKI" = "true" ]; then
+            ./scripts/feeds install -a -f -p nikki || true
+            # 为 scripts/rstrip.sh 严格加入 mihomo*（及预置 yq）白名单，防止 strip 破坏 Go/UPX 二进制
+            if [ -f scripts/rstrip.sh ]; then
+              python3 - "$PREBUILT_YQ_USED" << 'PYEOF'
+          import re
+          import sys
+
+          protect_yq = (sys.argv[1] == "true")
+          path = "scripts/rstrip.sh"
+          content = open(path, "r", encoding="utf-8").read()
+          if "mihomo*" in content and (not protect_yq or '"yq"' in content or "|yq)" in content):
+              sys.exit(0)
+
+          find_extra = ' ! -name "mihomo*" ! -name "yq"' if protect_yq else ' ! -name "mihomo*"'
+          case_pat = '*mihomo*|*/yq|yq' if protect_yq else '*mihomo*'
+
+          new_content, n = re.subn(r'(find\s+"?\$\{?TARGETS\}?"?(?:[^\n]|\\\n)*?\s-type\s+f)\b', rf'\1{find_extra}', content)
+          if n == 0:
+              new_content, n = re.subn(
+                  r'(while\s+read(?:\s+-r)?\s+([A-Za-z_][A-Za-z0-9_]*)\b[^\n]*(?:;\s*|\n\s*)do\n)',
+                  rf'\1\t\tcase "${{\2}}" in {case_pat}) echo "$SELF: ${{\2}}: skipped (prebuilt binary whitelist)"; continue ;; esac\n',
+                  content,
+              )
+          if n == 0:
+              print("::error::scripts/rstrip.sh 白名单规则套用失败！为避免 strip 破坏 UPX/Go 预置二进制，已安全中止编译。", file=sys.stderr)
+              sys.exit(1)
+          open(path, "w", encoding="utf-8").write(new_content)
+          print(f"[OK] scripts/rstrip.sh 已加入预置二进制白名单 ({n} 处, protect_yq={protect_yq})")
+          PYEOF
+            fi
+          fi
+          rm -rf tmp
 
           # 6) 写入网络、主机名、账密 SHA-512 哈希、时区、国家代码与 BBR 预设（使用独立 99-z-custom-preset 不覆盖 TYFZA1 原生 uci-defaults）
           if [ -n "${LAN_IP_VAL:-}" ]; then
@@ -1656,7 +1757,7 @@ jobs:
 
           read -r -a VARIANT_ARR <<< "$VARIANTS"
 
-          # 自动定位 PonWRT-TYFZA1 上游默认基础 .config（完整保留 RTL9617C 驱动、PE、OMCI、2.5G PHY 与 FIT 签名配置）
+          # 自动定位 PonWRT-TYFZA1 上游默认基础配置（支持 *.config / *defconfig* / 内容识别，完整保留 RTL9617C 驱动、PE、OMCI、2.5G PHY 与 FIT 签名配置）
           resolve_base_config() {
             local user_cfg="${BASE_CONFIG_FILE_VAL:-}"
             if [ -n "$user_cfg" ]; then
@@ -1666,7 +1767,7 @@ jobs:
             fi
             local detected=""
             if [ -f "$TYFZA1_ROOT/port/scripts/build.sh" ]; then
-              detected=$(grep -oE 'configs/[A-Za-z0-9._-]+\.config' "$TYFZA1_ROOT/port/scripts/build.sh" | awk 'NR==1' || true)
+              detected=$(grep -oE '(configs|port/configs)/[A-Za-z0-9._-]+(\.config|defconfig[A-Za-z0-9._-]*)' "$TYFZA1_ROOT/port/scripts/build.sh" | awk 'NR==1' || true)
               if [ -n "$detected" ] && [ -f "$TYFZA1_ROOT/$detected" ]; then
                 echo "$TYFZA1_ROOT/$detected"; return 0
               fi
@@ -1676,6 +1777,9 @@ jobs:
               "$TYFZA1_ROOT/configs/rtl9617c.config" \
               "$TYFZA1_ROOT/configs/release.config" \
               "$TYFZA1_ROOT/configs/default.config" \
+              "$TYFZA1_ROOT/configs/defconfig" \
+              "$TYFZA1_ROOT/configs/tyfza1_defconfig" \
+              "$TYFZA1_ROOT/configs/openwrt.config" \
               "$TYFZA1_ROOT/port/configs/tyfza1.config" \
               "$TYFZA1_ROOT/port/configs/rtl9617c.config" \
               "$OWRT_DIR/.config"; do
@@ -1684,7 +1788,11 @@ jobs:
               fi
             done
             local first_cfg
-            first_cfg=$(find "$TYFZA1_ROOT/configs" "$TYFZA1_ROOT/port" -maxdepth 3 -type f -name '*.config' 2>/dev/null | sort | awk 'NR==1' || true)
+            first_cfg=$(find "$TYFZA1_ROOT/configs" "$TYFZA1_ROOT/port" -maxdepth 3 -type f \( -name '*.config' -o -name '*defconfig*' \) 2>/dev/null | sort | awk 'NR==1' || true)
+            if [ -n "$first_cfg" ]; then
+              echo "$first_cfg"; return 0
+            fi
+            first_cfg=$(grep -rlE '^CONFIG_TARGET_' "$TYFZA1_ROOT/configs" "$TYFZA1_ROOT/port" 2>/dev/null | grep -v 'feeds\.conf' | sort | awk 'NR==1' || true)
             if [ -n "$first_cfg" ]; then
               echo "$first_cfg"; return 0
             fi
@@ -1701,14 +1809,13 @@ jobs:
             rm -rf tmp .config
             cp -f /tmp/mod_plan/upstream_base.config .config
 
-            # 仅移除非必要产物/冲突开关，绝不触碰 RTL9617C 目标架构、内核、PE、OMCI 与 FIT 配置
-            sed -i -E '/^(# )?CONFIG_(SDK|IB|MAKE_TOOLCHAIN|ALL|ALL_KMODS|ALL_NONSHARED|GDB|TOOLCHAINOPTS|DEVEL|CCACHE)(=| is not set)/d' .config
+            # 仅移除非必要大型产物开关，完整保留上游 RTL9617C 目标架构、内核、DEVEL/TOOLCHAINOPTS、PE、OMCI 与 FIT 配置
+            sed -i -E '/^(# )?CONFIG_(SDK|IB|MAKE_TOOLCHAIN|ALL|ALL_KMODS|ALL_NONSHARED|GDB|CCACHE)(=| is not set)/d' .config
             sed -i '/CONFIG_FEED_nikki/d; /CONFIG_FEED_video/d' .config
 
             {
               echo "# CONFIG_FEED_nikki is not set"
               echo "# CONFIG_FEED_video is not set"
-              echo "# CONFIG_TOOLCHAINOPTS is not set"
               echo "# CONFIG_GDB is not set"
               echo "# CONFIG_ALL is not set"
               echo "# CONFIG_ALL_KMODS is not set"
@@ -1720,7 +1827,6 @@ jobs:
                 echo "CONFIG_DEVEL=y"
                 echo "CONFIG_CCACHE=y"
               else
-                echo "# CONFIG_DEVEL is not set"
                 echo "# CONFIG_CCACHE is not set"
               fi
               echo "CONFIG_LUCI_LANG_zh_Hans=y"
@@ -1916,8 +2022,25 @@ jobs:
           }, ensure_ascii=False))
 
           print(f"[{edition}] 严格审计通过: Std(=y)={len(active_std)}/{len(std_pos) if en_std=='Y' else 0}, Pro(=y)={len(active_pro)}, 扩展Pro(=y)={len(active_ext_pro)}")
-          if missing_std: print(f"::warning::[{edition}] 未以 =y 写入的 Std 模块: {missing_std}")
-          if missing_pro: print(f"::warning::[{edition}] 未以 =y 写入的 Pro 模块: {missing_pro}")
+          def hint_pkg_deps(pkg_list):
+              info_path = "tmp/.packageinfo"
+              if not pkg_list or not __import__("os").path.isfile(info_path):
+                  return
+              txt = open(info_path, encoding="utf-8", errors="ignore").read()
+              for p in pkg_list:
+                  m = re.search(rf'^Package:\s*{re.escape(p)}\n(.*?)(?:\n\n|\Z)', txt, flags=re.M | re.S)
+                  if not m:
+                      print(f"  [诊断] 套件 '{p}' 不存在于 tmp/.packageinfo（上游 Feeds 未收录该包）")
+                  else:
+                      dm = re.search(r'^Depends:\s*(.+)$', m.group(1), flags=re.M)
+                      print(f"  [诊断] 套件 '{p}' 存在但未被 Kconfig 选中，Depends: {dm.group(1) if dm else '(无)'}")
+
+          if missing_std:
+              print(f"::warning::[{edition}] 未以 =y 写入的 Std 模块: {missing_std}")
+              hint_pkg_deps(missing_std)
+          if missing_pro:
+              print(f"::warning::[{edition}] 未以 =y 写入的 Pro 模块: {missing_pro}")
+              hint_pkg_deps(missing_pro)
           if missing_ext_pro:
               print(f"::error::[{edition}] 扩展 Pro 模块未能成功写入配置: {missing_ext_pro}", file=sys.stderr)
               sys.exit(1)
@@ -1938,11 +2061,11 @@ jobs:
               fi
             fi
             local bad_files
-            bad_files=$(find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" 2>/dev/null || true)
+            bad_files=$(find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" ! -name "*.sig" ! -name "*.sha256" 2>/dev/null || true)
             if [ -n "$bad_files" ]; then
               echo "::warning::侦测到残损下载文件，删除后立即重拉补齐:"
               printf '%s\n' "$bad_files"
-              find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" -delete
+              find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" ! -name "*.sig" ! -name "*.sha256" -delete
               run_interruptible make download -j4 V=s
             fi
             cd "$TYFZA1_ROOT"
@@ -2014,12 +2137,14 @@ jobs:
                 "$OWRT_DIR"/build_dir/target-*/linux-*/tmp
             fi
 
-            # 导出已通过严格审计的 .config 作为 TYFZA1_CONFIG 传入上游 build.sh
-            EDITION_CFG="$TYFZA1_ROOT/artifacts/configs/tyfza1-${EDITION}.config"
-            cp -f "$OWRT_DIR/.config" "$EDITION_CFG"
+            # 导出已通过严格审计的 .config（使用仓库相对路径传入 TYFZA1_CONFIG，同时兼容直接读取与 $REPO_ROOT 拼接）
+            EDITION_CFG_REL="artifacts/configs/tyfza1-${EDITION}.config"
+            cp -f "$OWRT_DIR/.config" "$TYFZA1_ROOT/$EDITION_CFG_REL"
 
             # 严格依据当前版本已校验的 .config 动态同步预置 arm64 mihomo 核心
+            EXPECT_NIKKI="false"
             if grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$OWRT_DIR/.config" && [ -s /tmp/mihomo-smart ]; then
+              EXPECT_NIKKI="true"
               mkdir -p "$OWRT_DIR/files/usr/libexec" "$OWRT_DIR/files/usr/bin"
               cp -f /tmp/mihomo-smart "$OWRT_DIR/files/usr/libexec/mihomo"
               chmod 0755 "$OWRT_DIR/files/usr/libexec/mihomo"
@@ -2033,20 +2158,33 @@ jobs:
             BUILD_LOG="$TYFZA1_ROOT/artifacts/build-${EDITION}.log"
             MAKE_RC=0
             set +e
-            TYFZA1_CONFIG="$EDITION_CFG" sh port/scripts/build.sh sources/openwrt "$BUILD_JOBS" </dev/null 2>&1 | tee "$BUILD_LOG"
+            TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt "$BUILD_JOBS" </dev/null 2>&1 | tee "$BUILD_LOG"
             MAKE_RC=${PIPESTATUS[0]}
             set -e
             if [ "$MAKE_RC" -ne 0 ]; then
               [ "$CANCELLED" -eq 1 ] || [ "$MAKE_RC" -ge 128 ] && exit "$MAKE_RC"
               echo "::warning::[${EDITION}] build.sh 多线程遇偶发中断 (exit ${MAKE_RC})，先降并发至 ${RETRY_JOBS} 快速重试..."
               set +e
-              TYFZA1_CONFIG="$EDITION_CFG" sh port/scripts/build.sh sources/openwrt "$RETRY_JOBS" </dev/null 2>&1 | tee -a "$BUILD_LOG"
+              TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt "$RETRY_JOBS" </dev/null 2>&1 | tee -a "$BUILD_LOG"
               MAKE_RC=${PIPESTATUS[0]}
               set -e
               if [ "$MAKE_RC" -ne 0 ]; then
                 [ "$CANCELLED" -eq 1 ] || [ "$MAKE_RC" -ge 128 ] && exit "$MAKE_RC"
-                echo "::warning::[${EDITION}] 降并发重试仍失败 (exit ${MAKE_RC})，转为单线程输出完整除错日志..."
-                TYFZA1_CONFIG="$EDITION_CFG" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
+                echo "::warning::[${EDITION}] 降并发重试仍失败 (exit ${MAKE_RC})，转为单线程 V=s 输出完整除错日志..."
+                V=s TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
+              fi
+            fi
+
+            # 编译后配置与 Rootfs 产物防静默覆盖审计（确认 build.sh 未冲掉已选插件与预置二进制）
+            if [ "$EXPECT_NIKKI" = "true" ]; then
+              grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$OWRT_DIR/.config"                 || { echo "::error::[${EDITION}] build.sh 执行后 sources/openwrt/.config 中 Nikki 被意外覆盖丢失！"; exit 1; }
+              ROOT_DIR_BUILT=$(find "$OWRT_DIR/build_dir" -maxdepth 2 -type d -name 'root-*' 2>/dev/null | awk 'NR==1' || true)
+              if [ -n "$ROOT_DIR_BUILT" ]; then
+                [ -x "$ROOT_DIR_BUILT/usr/libexec/mihomo" ]                   || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失预置 /usr/libexec/mihomo（可能被 build.sh 清理了 files/）！"; exit 1; }
+                if [ "${EXCLUDE_YQ:-false}" != "true" ]; then
+                  [ -x "$ROOT_DIR_BUILT/usr/bin/yq" ]                     || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失 /usr/bin/yq 可执行文件！"; exit 1; }
+                fi
+                echo "[OK][${EDITION}] Rootfs 后置校验通过: mihomo & yq 均已正确落盘 (${ROOT_DIR_BUILT})"
               fi
             fi
 
@@ -2218,6 +2356,18 @@ jobs:
             tyfza1/artifacts/build-*.log
           if-no-files-found: error
           retention-days: 7
+
+      - name: 8. 编译失败时上传诊断日志与配置 (Upload Failure Logs)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: tyfza1-failure-logs-${{ needs.prepare.outputs.tyfza1_short }}-${{ github.run_id }}
+          path: |
+            tyfza1/artifacts/build-*.log
+            tyfza1/artifacts/configs/*.config
+            /tmp/init_logs/*.log
+          if-no-files-found: ignore
+          retention-days: 3
 
   # ===========================================================================
   # 阶段 3：统一汇总产物、发布至 GitHub Releases 并安全清理旧版
