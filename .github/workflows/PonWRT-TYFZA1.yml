@@ -6,7 +6,7 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
 # （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
-# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败；v4.3 识别上游 build.sh 原生托管 luci-theme-argon 受管符号链接并避免覆盖，导出配置前自动补齐 Argon 勾选项并在编译后执行二次审计）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -1374,10 +1374,17 @@ jobs:
             echo "[OK] 已集成并规范化 package/rtp2httpd 与 package/luci-app-rtp2httpd"
           fi
 
-          # 3) 检测并自动兜底拉取 luci-theme-argon（兼容上游 OpenWrt 官方 LuCI Feed 未内置 Argon 的场景）
-          if [ "$ENABLE_ARGON" = "Y" ]; then
+          # 3) 兼容上游 build.sh 原生托管的 luci-theme-argon（避免提前写入普通目录导致 "already exists and is not a managed symlink"）
+          UPSTREAM_MANAGED_ARGON="false"
+          if grep -rq 'luci-theme-argon' ../../port/ 2>/dev/null; then
+            UPSTREAM_MANAGED_ARGON="true"
+            if [ -e package/luci-theme-argon ] && [ ! -L package/luci-theme-argon ]; then
+              rm -rf package/luci-theme-argon
+            fi
+            echo "[OK] 检测到上游 port/scripts/build.sh 原生托管 luci-theme-argon（自动拉取并创建受管符号链接），跳过手动克隆以避免冲突"
+          elif [ "$ENABLE_ARGON" = "Y" ]; then
             if [ -z "$(find -L feeds package -maxdepth 5 -type d -name 'luci-theme-argon' -print -quit 2>/dev/null)" ]; then
-              echo "[INFO] 上游 Feeds 未内置 luci-theme-argon，自动拉取官方 jerrykuku/luci-theme-argon..."
+              echo "[INFO] 上游 Feeds 与 port/ 均未内置 luci-theme-argon，自动兜底拉取官方 jerrykuku/luci-theme-argon..."
               rm -rf package/luci-theme-argon
               for attempt in 1 2 3; do
                 if timeout 120 git "${GIT_NET_OPTS[@]}" clone --depth 1 --single-branch https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon </dev/null; then
@@ -1391,6 +1398,9 @@ jobs:
               normalize_local_makefile package/luci-theme-argon/Makefile
               echo "[OK] 已安装并规范化 package/luci-theme-argon"
             fi
+          fi
+          echo "UPSTREAM_MANAGED_ARGON=${UPSTREAM_MANAGED_ARGON}" >> "$GITHUB_ENV"
+          if [ "$ENABLE_ARGON" = "Y" ]; then
             find feeds/luci/collections/ -name "Makefile" -exec sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' {} + || true
           fi
 
@@ -1969,6 +1979,86 @@ jobs:
             cd "$TYFZA1_ROOT"
           }
 
+          audit_config_file() {
+            local edition="$1" stage="${2:-pre}"
+            cd "$OWRT_DIR"
+            python3 - "$edition" "$EN_STD_PLG" "$EN_PRO_PLG" "$stage" "${UPSTREAM_MANAGED_ARGON:-false}" << 'PYEOF'
+          import json
+          import os
+          import re
+          import sys
+
+          edition, en_std, en_pro, stage, upstream_argon = sys.argv[1:6]
+          std_mods = json.load(open("/tmp/mod_plan/std_modules.json", encoding="utf-8"))
+          pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
+          ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
+
+          cfg_text = open(".config", encoding="utf-8").read()
+          builtin_pkgs = set(re.findall(r'^CONFIG_PACKAGE_([a-zA-Z0-9._+-]+)=y$', cfg_text, flags=re.M))
+
+          std_pos = [m for m in std_mods if not m.get("neg")]
+          active_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] in builtin_pkgs]
+          missing_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] not in builtin_pkgs]
+
+          # 首轮预检时，上游 build.sh 尚未创建 package/luci-theme-argon 受管符号链接，属预期延迟生效
+          deferred_argon = (
+              stage == "pre"
+              and upstream_argon == "true"
+              and "luci-theme-argon" in missing_std
+              and not os.path.exists("package/luci-theme-argon")
+          )
+          warn_missing_std = [p for p in missing_std if not (deferred_argon and p == "luci-theme-argon")]
+
+          active_pro, missing_pro, active_ext_pro, missing_ext_pro = [], [], [], []
+          if edition == "Pro" and en_pro == "Y":
+              pro_pos = [m for m in pro_mods if not m.get("neg")]
+              active_pro = [m["pkg"] for m in pro_pos if m["pkg"] in builtin_pkgs]
+              missing_pro = [m["pkg"] for m in pro_pos if m["pkg"] not in builtin_pkgs]
+              for m in ext_pro_mods:
+                  pkg = m["pkg"]
+                  if pkg in builtin_pkgs:
+                      active_ext_pro.append(pkg)
+                  else:
+                      missing_ext_pro.append(pkg)
+
+          open(f"/tmp/mod_plan/audit-{edition}.json", "w", encoding="utf-8").write(json.dumps({
+              "edition": edition, "stage": stage,
+              "active_std": active_std, "missing_std": missing_std,
+              "active_pro": active_pro, "missing_pro": missing_pro,
+              "active_ext_pro": active_ext_pro, "missing_ext_pro": missing_ext_pro,
+          }, ensure_ascii=False))
+
+          tag = "编译后终审" if stage == "post" else "编译前预审"
+          print(f"[{edition}][{tag}] 严格审计通过: Std(=y)={len(active_std)}/{len(std_pos) if en_std=='Y' else 0}, Pro(=y)={len(active_pro)}, 扩展Pro(=y)={len(active_ext_pro)}")
+          if deferred_argon:
+              print("  [提示] luci-theme-argon 由上游 build.sh 原生托管，已保留写入 TYFZA1_CONFIG，待 build.sh 创建受管符号链接后自动激活")
+
+          def hint_pkg_deps(pkg_list):
+              info_path = "tmp/.packageinfo"
+              if not pkg_list or not os.path.isfile(info_path):
+                  return
+              txt = open(info_path, encoding="utf-8", errors="ignore").read()
+              for p in pkg_list:
+                  m = re.search(rf'^Package:\s*{re.escape(p)}\n(.*?)(?:\n\n|\Z)', txt, flags=re.M | re.S)
+                  if not m:
+                      print(f"  [诊断] 套件 '{p}' 不存在于 tmp/.packageinfo（上游 Feeds 未收录该包）")
+                  else:
+                      dm = re.search(r'^Depends:\s*(.+)$', m.group(1), flags=re.M)
+                      print(f"  [诊断] 套件 '{p}' 存在但未被 Kconfig 选中，Depends: {dm.group(1) if dm else '(无)'}")
+
+          if warn_missing_std:
+              print(f"::warning::[{edition}][{tag}] 未以 =y 写入的 Std 模块: {warn_missing_std}")
+              hint_pkg_deps(warn_missing_std)
+          if missing_pro:
+              print(f"::warning::[{edition}][{tag}] 未以 =y 写入的 Pro 模块: {missing_pro}")
+              hint_pkg_deps(missing_pro)
+          if missing_ext_pro:
+              print(f"::error::[{edition}][{tag}] 扩展 Pro 模块未能成功写入配置: {missing_ext_pro}", file=sys.stderr)
+              sys.exit(1)
+          PYEOF
+            cd "$TYFZA1_ROOT"
+          }
+
           verify_and_audit_modules() {
             local edition="$1"
             cd "$OWRT_DIR"
@@ -1991,66 +2081,8 @@ jobs:
               fi
             fi
 
-            python3 - "$edition" "$EN_STD_PLG" "$EN_PRO_PLG" << 'PYEOF'
-          import json
-          import re
-          import sys
-
-          edition, en_std, en_pro = sys.argv[1:4]
-          std_mods = json.load(open("/tmp/mod_plan/std_modules.json", encoding="utf-8"))
-          pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
-          ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
-
-          cfg_text = open(".config", encoding="utf-8").read()
-          builtin_pkgs = set(re.findall(r'^CONFIG_PACKAGE_([a-zA-Z0-9._+-]+)=y$', cfg_text, flags=re.M))
-
-          std_pos = [m for m in std_mods if not m.get("neg")]
-          active_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] in builtin_pkgs]
-          missing_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] not in builtin_pkgs]
-
-          active_pro, missing_pro, active_ext_pro, missing_ext_pro = [], [], [], []
-          if edition == "Pro" and en_pro == "Y":
-              pro_pos = [m for m in pro_mods if not m.get("neg")]
-              active_pro = [m["pkg"] for m in pro_pos if m["pkg"] in builtin_pkgs]
-              missing_pro = [m["pkg"] for m in pro_pos if m["pkg"] not in builtin_pkgs]
-              for m in ext_pro_mods:
-                  pkg = m["pkg"]
-                  if pkg in builtin_pkgs:
-                      active_ext_pro.append(pkg)
-                  else:
-                      missing_ext_pro.append(pkg)
-
-          open(f"/tmp/mod_plan/audit-{edition}.json", "w", encoding="utf-8").write(json.dumps({
-              "edition": edition, "active_std": active_std, "missing_std": missing_std,
-              "active_pro": active_pro, "missing_pro": missing_pro,
-              "active_ext_pro": active_ext_pro, "missing_ext_pro": missing_ext_pro,
-          }, ensure_ascii=False))
-
-          print(f"[{edition}] 严格审计通过: Std(=y)={len(active_std)}/{len(std_pos) if en_std=='Y' else 0}, Pro(=y)={len(active_pro)}, 扩展Pro(=y)={len(active_ext_pro)}")
-          def hint_pkg_deps(pkg_list):
-              info_path = "tmp/.packageinfo"
-              if not pkg_list or not __import__("os").path.isfile(info_path):
-                  return
-              txt = open(info_path, encoding="utf-8", errors="ignore").read()
-              for p in pkg_list:
-                  m = re.search(rf'^Package:\s*{re.escape(p)}\n(.*?)(?:\n\n|\Z)', txt, flags=re.M | re.S)
-                  if not m:
-                      print(f"  [诊断] 套件 '{p}' 不存在于 tmp/.packageinfo（上游 Feeds 未收录该包）")
-                  else:
-                      dm = re.search(r'^Depends:\s*(.+)$', m.group(1), flags=re.M)
-                      print(f"  [诊断] 套件 '{p}' 存在但未被 Kconfig 选中，Depends: {dm.group(1) if dm else '(无)'}")
-
-          if missing_std:
-              print(f"::warning::[{edition}] 未以 =y 写入的 Std 模块: {missing_std}")
-              hint_pkg_deps(missing_std)
-          if missing_pro:
-              print(f"::warning::[{edition}] 未以 =y 写入的 Pro 模块: {missing_pro}")
-              hint_pkg_deps(missing_pro)
-          if missing_ext_pro:
-              print(f"::error::[{edition}] 扩展 Pro 模块未能成功写入配置: {missing_ext_pro}", file=sys.stderr)
-              sys.exit(1)
-          PYEOF
             cd "$TYFZA1_ROOT"
+            audit_config_file "$edition" "pre"
           }
 
           safe_download() {
@@ -2145,6 +2177,21 @@ jobs:
             # 导出已通过严格审计的 .config（使用仓库相对路径传入 TYFZA1_CONFIG，同时兼容直接读取与 $REPO_ROOT 拼接）
             EDITION_CFG_REL="artifacts/configs/tyfza1-${EDITION}.config"
             cp -f "$OWRT_DIR/.config" "$TYFZA1_ROOT/$EDITION_CFG_REL"
+            # 若 luci-theme-argon 由上游 build.sh 托管，首次 defconfig 尚无其符号链接，需确保导出配置保留勾选状态
+            if [ "${UPSTREAM_MANAGED_ARGON:-false}" = "true" ]; then
+              sed -i -E '/^(# )?CONFIG_PACKAGE_luci-theme-(argon|bootstrap)(=| is not set)/d' "$TYFZA1_ROOT/$EDITION_CFG_REL"
+              if [ "$ENABLE_ARGON" = "Y" ]; then
+                {
+                  echo "CONFIG_PACKAGE_luci-theme-argon=y"
+                  echo "# CONFIG_PACKAGE_luci-theme-bootstrap is not set"
+                } >> "$TYFZA1_ROOT/$EDITION_CFG_REL"
+              else
+                {
+                  echo "CONFIG_PACKAGE_luci-theme-bootstrap=y"
+                  echo "# CONFIG_PACKAGE_luci-theme-argon is not set"
+                } >> "$TYFZA1_ROOT/$EDITION_CFG_REL"
+              fi
+            fi
 
             # 严格依据当前版本已校验的 .config 动态同步预置 arm64 mihomo 核心
             EXPECT_NIKKI="false"
@@ -2179,6 +2226,9 @@ jobs:
                 V=s TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
               fi
             fi
+
+            # 编译后二次终审真实生效的 .config（同步记录上游托管的 luci-theme-argon 并检测 build.sh 是否意外丢包）
+            audit_config_file "$EDITION" "post"
 
             # 编译后配置与 Rootfs 产物防静默覆盖审计（确认 build.sh 未冲掉已选插件与预置二进制）
             if [ "$EXPECT_NIKKI" = "true" ]; then
