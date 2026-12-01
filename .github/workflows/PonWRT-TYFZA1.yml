@@ -6,7 +6,7 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
 # （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
-# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败；v4.3 识别上游 build.sh 原生托管 luci-theme-argon 受管符号链接；v5 彻底适配 build.sh 生命周期：取消预 overlay 阶段 defconfig（杜绝 luci-app-tyfza1-pon 等 TYFZA1 原生套件被误删），将 Nikki/yq/rtp2httpd 转为原生本地 package 分阶段注入、显式写入 curl 等 feed 依赖并保持上游 feeds 树纯净）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败；v4.3 识别上游 build.sh 原生托管 luci-theme-argon 受管符号链接；v5 彻底适配 build.sh 生命周期：取消预 overlay 阶段 defconfig（杜绝 luci-app-tyfza1-pon 等 TYFZA1 原生套件被误删），将 Nikki/yq/rtp2httpd 转为原生本地 package 分阶段注入、显式写入 curl 等 feed 依赖并保持上游 feeds 树纯净；v5.1 补齐 python3-dev 依赖；v6 全面对齐 PonWrt-v13.yml 参数模块化结构（新增第四区格式/产物/元数据统一控制、手动 branch/format 菜单、二进制魔数校验与升级版发布说明），并专项加固 target/linux/install 编译链路（官方核心 APT 保留 recommends、三阶重试改用 OPENWRT_VERBOSE=s 穿透 build.sh 输出精确报错栈与自动错误摘要、yq 启用 UPX -9 安全压缩防光猫闪存超限；v6.1 全面审计修复：拆分固件与日志 Artifact 彻底解决多路径上传导致 release 找不到 build-meta-tyfza1.json 的致命隐患，三阶重试改用 MAKEFLAGS=V=s 并内置直连 make -j1 V=s 兜底，修复多行 DEPENDS 续行解析与 Argon 重复写入，取消修改 tracked base-files 保持上游源码树纯净）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -39,9 +39,16 @@ env:
   DEVICE_ARCH: 'arm64'           # 处理器架构（RTL9617C 为 aarch64/arm64，对应 mihomo arm64 与 Rust aarch64-unknown-linux-musl）
 
   # ---------------------------------------------------------------------------
-  # 四、固件规格（Std / Pro 增量双版本）
+  # 四、编译格式、规格与产物控制（参照 PonWrt-v13.yml 模块化改造）
   # ---------------------------------------------------------------------------
+  BUILD_FORMAT: 'all'            # 产物格式筛选：
+                                 #   all               = 完整归档 sysupgrade.bin + telnet-install.tar.gz + apk.tar.gz（默认，最全面）
+                                 #   sysupgrade+telnet = 仅归档 sysupgrade.bin 与 telnet-install.tar.gz 两大刷机包（不含离线 apk 仓库）
+                                 #   sysupgrade        = 仅归档已 FIT 签名的 sysupgrade.bin 升级镜像（适合已刷机用户日常增量更新）
   BUILD_EDITION: 'Std+Pro'       # 固件规格：Std+Pro（增量双版本，默认）/ Std（仅标准版）/ Pro（仅专业版）
+  INCLUDE_APK_TARBALL: 'Y'       # 是否附带 tyfza1-apk.tar.gz 离线软件仓库（仅在 BUILD_FORMAT=all 时生效；Y = 包含 / N = 跳过）
+  INCLUDE_SOURCE_ARCHIVE: 'Y'    # 是否附带 PonWRT-TYFZA1-source.tar.gz 与 COPYING（GPL 合规，对应 build-release.yml）
+  INCLUDE_METADATA: 'Y'          # 是否于 Release 附带 *.config 与 profiles-*.json 构建元数据（Y = 附带，默认；N = 仅发布纯净固件与 SHA256SUMS.txt）
 
   # ---------------------------------------------------------------------------
   # 五、编译插件（与 PonWrt1-v8/v10/v11 保持一致，完整保留 TYFZA1 原生 RTL9617C 光猫 PON/OMCI/PE/Wi-Fi 功能）
@@ -120,15 +127,14 @@ env:
   TIMEZONE: 'Asia/Shanghai'      # 系统时区（默认 Asia/Shanghai；自动映射 POSIX 时区 CST-8）
 
   # ---------------------------------------------------------------------------
-  # 七、编译加速、官方回归校验、打包与发布保留策略
+  # 七、编译加速、官方回归校验与发布保留策略
   # ---------------------------------------------------------------------------
   ENABLE_CCACHE: 'Y'             # 【稳健提速开关】Y = 启用 ccache 编译缓存（二次构建缩短 20~40 分钟，零副作用）/ N = 关闭
   CCACHE_MAX_SIZE: '1.5G'        # ccache 磁盘上限（默认 1.5G，兼顾命中率并防触及 GitHub 10GB 缓存配额）
+  UPX_COMPRESS_BINS: 'Y'         # 是否对预置 arm64 mihomo 与 yq 执行副本 UPX -9 压缩并校验完整性（Y = 压缩防光猫闪存超限 / N = 保持原样）
   RUST_TOOLCHAIN_VER: 'auto'     # OMCI Rust 编译器版本（auto = 自动从上游 build-release.yml 提取，默认回退 1.96.1）
   RUN_REGRESSION_CHECKS: 'Y'     # 官方驱动/存储/板级/LuCI 回归测试（完全对应 build-release.yml 校验项；Y = 启用 / N = 跳过）
   RUN_PE_DEEP_CHECKS: 'N'        # 深度 PE 固件模拟与 Wi-Fi 清理测试（对应 pr-checks.yml & network-feedback-checks.yml；默认 N 省时）
-  INCLUDE_APK_TARBALL: 'Y'       # 是否将 tyfza1-apk.tar.gz 一并归档发布（Y = 包含 / N = 仅保留 sysupgrade 与 telnet 安装包）
-  INCLUDE_SOURCE_ARCHIVE: 'Y'    # 是否附带 PonWRT-TYFZA1-source.tar.gz 与 COPYING（GPL 合规，对应 build-release.yml）
   KEEP_MANUAL_RELEASES: '1'      # 仅保留最近 N 次「手动编译」发布（默认 1；设为 0 表示不清理手动与历史旧版发布）
   KEEP_AUTO_RELEASES: '2'        # 仅保留最近 N 次「自动编译」发布（默认 2；设为 0 表示不清理自动发布；两项均为 0 则跳过全部清理）
 
@@ -138,6 +144,20 @@ on:
     - cron: '0 16 * * *'
   workflow_dispatch:
     inputs:
+      branch:
+        description: '上游分支或标签 (default=自动跟随 PonWRT-TYFZA1 默认分支；亦可填指定分支名或 Tag)'
+        required: false
+        default: 'default'
+        type: string
+      format:
+        description: '产物格式 (all 全量含离线APK / sysupgrade+telnet 双刷机包 / sysupgrade 仅升级镜像)'
+        required: false
+        default: 'all'
+        type: choice
+        options:
+          - all
+          - sysupgrade+telnet
+          - sysupgrade
       edition:
         description: '固件规格 (Std+Pro 增量双版 / Std 仅标准版 / Pro 仅专业版)'
         required: false
@@ -178,9 +198,9 @@ on:
 
 permissions: {}
 
-# 精细并发控制：手动并行测试不同规格或插件开关组合时互不干扰
+# 精细并发控制：手动并行测试不同分支、格式、规格或插件开关组合时互不干扰
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'scheduled' || format('manual-{0}-{1}-{2}-{3}', inputs.edition || 'Std+Pro', inputs.std_plugins || 'Y', inputs.pro_plugins || 'Y', inputs.build_only && 'bo' || 'rel') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'scheduled' || format('manual-{0}-{1}-{2}-{3}-{4}-{5}', inputs.branch || 'default', inputs.format || 'all', inputs.edition || 'Std+Pro', inputs.std_plugins || 'Y', inputs.pro_plugins || 'Y', inputs.build_only && 'bo' || 'rel') }}
   cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 defaults:
@@ -210,6 +230,8 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           EVENT_NAME: ${{ github.event_name }}
           REPO_FULL: ${{ github.repository }}
+          IN_BRANCH: ${{ inputs.branch }}
+          IN_FORMAT: ${{ inputs.format }}
           IN_EDITION: ${{ inputs.edition }}
           IN_STD_PLUGINS: ${{ inputs.std_plugins }}
           IN_PRO_PLUGINS: ${{ inputs.pro_plugins }}
@@ -246,6 +268,8 @@ jobs:
           }
 
           if [ "$EVENT_NAME" = "schedule" ]; then
+            BRANCH_NAME="${TYFZA1_BRANCH:-default}"
+            FMT_RAW="${BUILD_FORMAT:-all}"
             ED_RAW="${BUILD_EDITION:-Std+Pro}"
             EN_STD_PLG=$(norm_yn "${STD_PLUGINS_ENABLED:-Y}")
             EN_PRO_PLG=$(norm_yn "${PRO_PLUGINS_ENABLED:-Y}")
@@ -253,6 +277,8 @@ jobs:
             CFG_OVERRIDE="${BASE_CONFIG_FILE-}"
             BUILD_ONLY_FLAG="false"
           else
+            BRANCH_NAME="${IN_BRANCH:-${TYFZA1_BRANCH:-default}}"
+            FMT_RAW="${IN_FORMAT:-${BUILD_FORMAT:-all}}"
             ED_RAW="${IN_EDITION:-${BUILD_EDITION:-Std+Pro}}"
             EN_STD_PLG=$(norm_yn "${IN_STD_PLUGINS:-${STD_PLUGINS_ENABLED:-Y}}")
             EN_PRO_PLG=$(norm_yn "${IN_PRO_PLUGINS:-${PRO_PLUGINS_ENABLED:-Y}}")
@@ -262,7 +288,6 @@ jobs:
           fi
 
           REPO_URL="${TYFZA1_REPO:-https://github.com/LeoooChen/PonWRT-TYFZA1.git}"
-          BRANCH_NAME="${TYFZA1_BRANCH:-default}"
           RT_REPO="${RUNTIME_INPUTS_REPO:-LeoooChen/PonWRT-TYFZA1}"
           RT_TAG="${RUNTIME_INPUTS_TAG:-v0.1.0-alpha}"
           RT_ASSET="${RUNTIME_INPUTS_ASSET:-tyfza1-runtime-inputs-v1.tar.gz}"
@@ -274,9 +299,11 @@ jobs:
           UPSTREAM_CHK=$(norm_yn "${UPSTREAM_CHECK:-Y}")
           TRACK_PLG=$(norm_yn "${TRACK_PLUGINS:-N}")
           EN_CCACHE=$(norm_yn "${ENABLE_CCACHE:-Y}")
+          EN_UPX=$(norm_yn "${UPX_COMPRESS_BINS:-Y}")
           EN_PE_DEEP=$(norm_yn "${RUN_PE_DEEP_CHECKS:-N}")
           INC_APK=$(norm_yn "${INCLUDE_APK_TARBALL:-Y}")
           INC_SRC=$(norm_yn "${INCLUDE_SOURCE_ARCHIVE:-Y}")
+          INC_META=$(norm_yn "${INCLUDE_METADATA:-Y}")
           RUST_VER="${RUST_TOOLCHAIN_VER:-auto}"
 
           CCACHE_LIMIT="${CCACHE_MAX_SIZE:-1.5G}"
@@ -311,14 +338,14 @@ jobs:
           ) </dev/null &
           PID_REL=$!
 
-          PLAN_JSON=$(python3 - "$LAN_IP_VAL" "$HOST_VAL" "$USER_VAL" "$PASS_VAL" "$COUNTRY_VAL" "$TZ_NAME" "$ED_RAW" "$EN_STD_PLG" "$EN_PRO_PLG" "$KEEP_MAN" "$KEEP_AUT" << 'PYEOF'
+          PLAN_JSON=$(python3 - "$LAN_IP_VAL" "$HOST_VAL" "$USER_VAL" "$PASS_VAL" "$COUNTRY_VAL" "$TZ_NAME" "$FMT_RAW" "$ED_RAW" "$EN_STD_PLG" "$EN_PRO_PLG" "$KEEP_MAN" "$KEEP_AUT" << 'PYEOF'
           import ipaddress
           import json
           import os
           import re
           import sys
 
-          lan_ip, host, user, pwd, country, tz_name, ed_raw, en_std_plg, en_pro_plg, keep_man, keep_aut = sys.argv[1:12]
+          lan_ip, host, user, pwd, country, tz_name, fmt_raw, ed_raw, en_std_plg, en_pro_plg, keep_man, keep_aut = sys.argv[1:13]
 
           lan_ip = lan_ip.strip()
           if lan_ip:
@@ -378,6 +405,17 @@ jobs:
               "JP": "日本 (JP)", "US": "美国 (US)", "SG": "新加坡 (SG)", "GB": "英国 (GB)", "00": "全球默认 (00)",
           }
           country_label = COUNTRY_NAMES.get(country, country) if country else "保留 TYFZA1 原厂默认"
+
+          fmt_norm = fmt_raw.strip().lower().replace(" ", "")
+          if fmt_norm in ("all", "full", "sysupgrade+telnet+apk"):
+              img_fmt = "all"
+          elif fmt_norm in ("sysupgrade+telnet", "telnet+sysupgrade", "bin+telnet"):
+              img_fmt = "sysupgrade+telnet"
+          elif fmt_norm in ("sysupgrade", "bin"):
+              img_fmt = "sysupgrade"
+          else:
+              print(f"::error::不支持的产物格式 '{fmt_raw}'（可选 all / sysupgrade+telnet / sysupgrade）！", file=sys.stderr)
+              sys.exit(1)
 
           ed_norm = ed_raw.strip().lower().replace(" ", "")
           if ed_norm in ("all", "std+pro", "pro+std", "std,pro", "pro,std"):
@@ -471,7 +509,7 @@ jobs:
               "lan_ip": lan_ip, "hostname": host,
               "country": country, "country_label": country_label,
               "tz_name": tz_name, "tz_posix": tz_posix,
-              "variants": variants, "edition_label": edition_label, "variants_slug": variants_slug,
+              "img_fmt": img_fmt, "variants": variants, "edition_label": edition_label, "variants_slug": variants_slug,
               "need_pro": need_pro, "en_std_plg": en_std_plg, "en_pro_plg": en_pro_plg,
               "std_modules": std_modules, "pro_modules": pro_modules, "extra_pro_modules": extra_pro_modules,
               "enable_bbr": enable_bbr, "enable_argon": enable_argon,
@@ -488,6 +526,7 @@ jobs:
           COUNTRY_LABEL=$(printf '%s' "$PLAN_JSON" | jq -r '.country_label')
           TZ_NAME=$(printf '%s' "$PLAN_JSON" | jq -r '.tz_name')
           TZ_POSIX=$(printf '%s' "$PLAN_JSON" | jq -r '.tz_posix')
+          IMG_FMT=$(printf '%s' "$PLAN_JSON" | jq -r '.img_fmt')
           VARIANTS=$(printf '%s' "$PLAN_JSON" | jq -r '.variants')
           EDITION_LABEL=$(printf '%s' "$PLAN_JSON" | jq -r '.edition_label')
           VARIANTS_SLUG=$(printf '%s' "$PLAN_JSON" | jq -r '.variants_slug')
@@ -542,7 +581,7 @@ jobs:
           fi
           TYFZA1_SHORT="${TYFZA1_COMMIT:0:12}"
 
-          TRACK_SCOPE="${BRANCH_NAME}|${DEV_PROF}|${VARIANTS}"
+          TRACK_SCOPE="${BRANCH_NAME}|${IMG_FMT}|${DEV_PROF}|${VARIANTS}"
           UPSTREAM_FP="repo=${REPO_URL};branch=${BRANCH_NAME};scope=${TRACK_SCOPE};tyfza1=${TYFZA1_SHORT}"
 
           if [ "$TRACK_PLG" = "Y" ]; then
@@ -714,7 +753,8 @@ jobs:
             --arg enable_bbr "$ENABLE_BBR" --arg enable_argon "$ENABLE_ARGON" \
             --arg need_nikki "$NEED_NIKKI" --arg need_nikki_std "$NEED_NIKKI_STD" --arg need_rtp "$NEED_RTP" --arg need_rtp_std "$NEED_RTP_STD" \
             --arg exclude_yq "$EXCLUDE_YQ" --arg has_pro_plugins "$HAS_PRO_PLUGINS" \
-            --arg enable_ccache "$EN_CCACHE" --arg ccache_max_size "$CCACHE_LIMIT" \
+            --arg img_fmt "$IMG_FMT" --arg include_metadata "$INC_META" \
+            --arg enable_ccache "$EN_CCACHE" --arg ccache_max_size "$CCACHE_LIMIT" --arg upx_compress "$EN_UPX" \
             --arg rust_toolchain_ver "$RUST_VER" \
             --arg run_checks "$EN_CHECKS" --arg run_pe_deep "$EN_PE_DEEP" \
             --arg include_apk "$INC_APK" --arg include_source "$INC_SRC" \
@@ -734,7 +774,8 @@ jobs:
               enable_bbr: $enable_bbr, enable_argon: $enable_argon,
               need_nikki: $need_nikki, need_nikki_std: $need_nikki_std, need_rtp2httpd: $need_rtp, need_rtp2httpd_std: $need_rtp_std,
               exclude_yq: $exclude_yq, has_pro_plugins: $has_pro_plugins,
-              enable_ccache: $enable_ccache, ccache_max_size: $ccache_max_size,
+              img_fmt: $img_fmt, include_metadata: $include_metadata,
+              enable_ccache: $enable_ccache, ccache_max_size: $ccache_max_size, upx_compress: $upx_compress,
               rust_toolchain_ver: $rust_toolchain_ver,
               run_checks: $run_checks, run_pe_deep: $run_pe_deep,
               include_apk: $include_apk, include_source: $include_source,
@@ -753,7 +794,7 @@ jobs:
 
           echo "================================================================="
           echo "排程判定 : ${SHOULD_BUILD} | ${TRIGGER_LABEL} | ${CHANGE_REASON}"
-          echo "锁定源码 : ${REPO_URL} (${BRANCH_NAME} @ ${TYFZA1_SHORT}) | 规格: ${EDITION_LABEL}"
+          echo "锁定源码 : ${REPO_URL} (${BRANCH_NAME} @ ${TYFZA1_SHORT}) | 格式: ${IMG_FMT} | 规格: ${EDITION_LABEL} | 元数据: ${INC_META}"
           echo "目标硬件 : ${DEV_NAME} (${ARCH_VAL}) | 官方回归校验: ${EN_CHECKS} | PE 深度校验: ${EN_PE_DEEP}"
           echo "保留策略 : 手动=${KEEP_MAN_INT}(0=不清理) · 自动=${KEEP_AUT_INT}(0=不清理) | build_only=${BUILD_ONLY_FLAG}"
           echo "================================================================="
@@ -845,7 +886,8 @@ jobs:
               "ENABLE_BBR": "enable_bbr", "ENABLE_ARGON": "enable_argon",
               "NEED_NIKKI": "need_nikki", "NEED_NIKKI_STD": "need_nikki_std",
               "NEED_RTP2HTTPD": "need_rtp2httpd", "NEED_RTP2HTTPD_STD": "need_rtp2httpd_std", "EXCLUDE_YQ": "exclude_yq",
-              "ENABLE_CCACHE": "enable_ccache", "CCACHE_MAX_SIZE_VAL": "ccache_max_size",
+              "IMG_FMT_MODE": "img_fmt", "INCLUDE_METADATA_VAL": "include_metadata",
+              "ENABLE_CCACHE": "enable_ccache", "CCACHE_MAX_SIZE_VAL": "ccache_max_size", "UPX_COMPRESS_VAL": "upx_compress",
               "RUST_TOOLCHAIN_VER_VAL": "rust_toolchain_ver",
               "RUN_CHECKS_VAL": "run_checks", "RUN_PE_DEEP_VAL": "run_pe_deep",
               "INCLUDE_APK_VAL": "include_apk", "INCLUDE_SOURCE_VAL": "include_source",
@@ -1070,7 +1112,7 @@ jobs:
             PID_EXTMOD=$!
           fi
 
-          echo ">>> [2/5] 安装 TYFZA1 与 OpenWrt 编译依赖套件 (APT · 单轮上限 300s 含 3 轮重試)..."
+          echo ">>> [2/5] 安装 TYFZA1 与 OpenWrt 编译依赖套件 (APT · 单轮上限 300s 含 3 轮重试)..."
           sudo rm -rf /var/lib/man-db/auto-update
           APT_OPTS=(
             -o Acquire::Retries=5
@@ -1083,17 +1125,20 @@ jobs:
           APT_OK=0
           for apt_try in 1 2 3; do
             echo "  - APT 第 ${apt_try}/3 轮开始 ($(date +%H:%M:%S))..."
+            # 先按 build-release.yml 原样（保留 recommends）安装官方核心依赖，避免 --no-install-recommends 漏装 FIT/DTB/签名组件
             if timeout 120 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q "${APT_OPTS[@]}" update </dev/null && \
-               timeout 300 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q "${APT_OPTS[@]}" install -y --no-install-recommends --fix-missing \
-                 autoconf automake autopoint binutils bison build-essential busybox \
-                 bzip2 ccache clang-18 cmake cpio curl device-tree-compiler flex gawk \
-                 gettext git g++-multilib gcc-multilib gperf help2man intltool \
-                 libdw-dev libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev \
-                 libmpc-dev libmpfr-dev libncurses-dev libpython3-dev libreadline-dev \
-                 libssl-dev libtool libyaml-dev lld-18 llvm-18 ninja-build p7zip-full \
-                 patch pkgconf python3 python3-ply python3-pyelftools python3-setuptools \
-                 python3-venv re2c rsync scons squashfs-tools swig texinfo u-boot-tools \
-                 unzip wget xsltproc xxd xz-utils zlib1g-dev zstd libzstd-dev jq upx-ucl file </dev/null; then
+               timeout 300 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q "${APT_OPTS[@]}" install -y --fix-missing \
+                 build-essential busybox clang-18 llvm-18 lld-18 flex bison gawk \
+                 gettext git libncurses-dev libssl-dev python3 python3-setuptools rsync unzip \
+                 zlib1g-dev file wget curl device-tree-compiler u-boot-tools swig \
+                 libelf-dev python3-pyelftools python3-dev libfuse-dev pkgconf </dev/null && \
+               timeout 240 sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=a apt-get -q "${APT_OPTS[@]}" install -y --no-install-recommends --fix-missing \
+                 autoconf automake autopoint binutils bzip2 ccache cmake cpio \
+                 g++-multilib gcc-multilib gperf help2man intltool libdw-dev libglib2.0-dev \
+                 libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libpython3-dev libreadline-dev \
+                 libtool libyaml-dev ninja-build p7zip-full patch python3-ply python3-venv \
+                 re2c scons squashfs-tools texinfo xsltproc xxd xz-utils zstd libzstd-dev \
+                 jq upx-ucl </dev/null; then
               APT_OK=1
               echo ">>> [2/5] APT 依赖安装完成 ($(date +%H:%M:%S))"
               break
@@ -1164,16 +1209,18 @@ jobs:
           TYFZA1_CARGO_PATH=$(rustup which --toolchain "$RESOLVED_RUST" cargo)
           echo "[OK] TYFZA1_CARGO=${TYFZA1_CARGO_PATH}"
 
-          # 对 mihomo 副本执行 UPX -9 压缩并校验完整性
+          # 按开关对 mihomo 副本执行 UPX -9 压缩并校验完整性
           if [ "$NEED_NIKKI" = "true" ]; then
-            echo "执行 mihomo (arm64) 副本 UPX -9 压缩与校验..."
-            cp -f /tmp/mihomo-smart /tmp/mihomo-smart.upx
-            if timeout 120 upx -9 /tmp/mihomo-smart.upx && upx -t /tmp/mihomo-smart.upx; then
-              mv -f /tmp/mihomo-smart.upx /tmp/mihomo-smart
-              echo "[OK] mihomo UPX -9 压缩与完整性校验通过"
-            else
-              rm -f /tmp/mihomo-smart.upx
-              echo "::warning::UPX 压缩或校验未通过，安全回退为未加壳原二进制"
+            if [ "${UPX_COMPRESS_VAL:-Y}" = "Y" ]; then
+              echo "执行 mihomo (arm64) 副本 UPX -9 压缩与校验..."
+              cp -f /tmp/mihomo-smart /tmp/mihomo-smart.upx
+              if timeout 120 upx -9 /tmp/mihomo-smart.upx && upx -t /tmp/mihomo-smart.upx; then
+                mv -f /tmp/mihomo-smart.upx /tmp/mihomo-smart
+                echo "[OK] mihomo UPX -9 压缩与完整性校验通过"
+              else
+                rm -f /tmp/mihomo-smart.upx
+                echo "::warning::UPX 压缩或校验未通过，安全回退为未加壳原二进制"
+              fi
             fi
             ls -lh /tmp/mihomo-smart
           fi
@@ -1404,6 +1451,18 @@ jobs:
               [ -s "${NIKKI_DST}/yq/files/yq" ] && file "${NIKKI_DST}/yq/files/yq" | grep -qiE "ELF.*(aarch64|arm64)" \
                 || { echo "::error::下载的 yq (${YQ_ARCH}) 二进制 ELF 校验失败！"; exit 1; }
               chmod 0755 "${NIKKI_DST}/yq/files/yq"
+              if [ "${UPX_COMPRESS_VAL:-Y}" = "Y" ]; then
+                echo "执行 yq (arm64) 副本 UPX -9 压缩与完整性校验（防光猫闪存分区超限）..."
+                cp -f "${NIKKI_DST}/yq/files/yq" /tmp/yq.upx
+                if timeout 120 upx -9 /tmp/yq.upx && upx -t /tmp/yq.upx; then
+                  mv -f /tmp/yq.upx "${NIKKI_DST}/yq/files/yq"
+                  chmod 0755 "${NIKKI_DST}/yq/files/yq"
+                  echo "[OK] yq UPX -9 压缩与校验通过"
+                else
+                  rm -f /tmp/yq.upx
+                  echo "::warning::yq UPX 压缩或校验未通过，安全回退为未加壳原二进制"
+                fi
+              fi
 
               python3 - "$YQ_VER" "${NIKKI_DST}/yq/Makefile" << 'PYEOF'
           import sys
@@ -1457,11 +1516,20 @@ jobs:
           protect_yq = (sys.argv[1] == "true")
           path = "scripts/rstrip.sh"
           content = open(path, "r", encoding="utf-8").read()
-          if "mihomo*" in content and (not protect_yq or '"yq"' in content or "|yq)" in content):
+          need_mihomo = ("mihomo*" not in content)
+          need_yq = protect_yq and ('! -name "yq"' not in content) and ("*/yq|yq" not in content)
+          if not need_mihomo and not need_yq:
               sys.exit(0)
 
-          find_extra = ' ! -name "mihomo*" ! -name "yq"' if protect_yq else ' ! -name "mihomo*"'
-          case_pat = '*mihomo*|*/yq|yq' if protect_yq else '*mihomo*'
+          find_parts, case_parts = [], []
+          if need_mihomo:
+              find_parts.append(' ! -name "mihomo*"')
+              case_parts.append('*mihomo*')
+          if need_yq:
+              find_parts.append(' ! -name "yq"')
+              case_parts.append('*/yq|yq')
+          find_extra = "".join(find_parts)
+          case_pat = "|".join(case_parts)
 
           new_content, n = re.subn(r'(find\s+"?\$\{?TARGETS\}?"?(?:[^\n]|\\\n)*?\s-type\s+f)\b', rf'\1{find_extra}', content)
           if n == 0:
@@ -1613,15 +1681,7 @@ jobs:
           fi
 
           # 5) 写入网络、主机名、账密 SHA-512 哈希、默认 Argon 主题、时区、国家代码与 BBR 预设
-          #    （优先通过独立 files/etc/uci-defaults/99-z-custom-preset 生效，避免破坏上游 git 工作树）
-          if [ -n "${LAN_IP_VAL:-}" ] && [ "${LAN_IP_VAL}" != "192.168.1.1" ]; then
-            for cfg in \
-              package/base-files/files/bin/config_generate \
-              package/base-files/luci2/bin/config_generate \
-              package/base-files/files/lib/preinit/00_preinit.conf; do
-              [ -f "$cfg" ] && sed -i "s/192\.168\.1\.1/${LAN_IP_VAL}/g" "$cfg"
-            done
-          fi
+          #    （统一通过独立 files/etc/uci-defaults/99-z-custom-preset 与 CONFIG_TARGET_PREINIT_IP 生效，绝不修改上游 tracked 源码树）
 
           EFFECTIVE_LOGIN_PASS="${SECRET_LOGIN_PASS:-${LOGIN_PASS-}}"
           LOGIN_PASS_HASH=""
@@ -1750,8 +1810,6 @@ jobs:
 
           BUILD_JOBS=$(nproc)
           RETRY_JOBS=$(( BUILD_JOBS > 2 ? BUILD_JOBS - 2 : 2 ))
-          DL_JOBS=$(( BUILD_JOBS * 4 ))
-          [ "$DL_JOBS" -gt 16 ] && DL_JOBS=16
 
           read -r -a VARIANT_ARR <<< "$VARIANTS"
 
@@ -1812,6 +1870,9 @@ jobs:
             # 仅移除非必要大型产物开关，完整保留上游 RTL9617C 目标架构、内核、luci-app-tyfza1-pon、OMCI、PE 与 FIT 配置
             sed -i -E '/^(# )?CONFIG_(SDK|IB|MAKE_TOOLCHAIN|ALL|ALL_KMODS|ALL_NONSHARED|GDB|CCACHE)(=| is not set)/d' "$out_cfg"
             sed -i '/CONFIG_FEED_nikki/d; /CONFIG_FEED_video/d' "$out_cfg"
+            if [ "${ENABLE_CCACHE:-Y}" = "Y" ]; then
+              sed -i -E '/^(# )?CONFIG_DEVEL(=| is not set)/d' "$out_cfg"
+            fi
 
             {
               echo "# CONFIG_FEED_nikki is not set"
@@ -1865,12 +1926,14 @@ jobs:
                   cfg_text = drop_pkg(cfg_text, pkg)
                   if m.get("neg"):
                       active_neg.add(pkg)
-                      lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
+                      if pkg not in ("luci-theme-argon", "luci-theme-bootstrap"):
+                          lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
                   else:
                       active_pos.add(pkg)
                       if pkg == "luci-theme-argon":
                           has_argon = True
-                      lines.append(f"CONFIG_PACKAGE_{pkg}=y")
+                      elif pkg != "luci-theme-bootstrap":
+                          lines.append(f"CONFIG_PACKAGE_{pkg}=y")
 
           for theme_pkg in ("luci-theme-argon", "luci-theme-bootstrap"):
               cfg_text = drop_pkg(cfg_text, theme_pkg)
@@ -1938,11 +2001,12 @@ jobs:
                   mk_p = os.path.join(owrt_dir, "package", pkg, "Makefile")
                   if not os.path.isfile(mk_p):
                       continue
-                  mk_txt = open(mk_p, encoding="utf-8", errors="ignore").read()
-                  for dm in re.findall(r'DEPENDS[+:]*=(.*)', mk_txt):
+                  # 合并 Makefile 反斜杠续行，完整提取多行 DEPENDS:= 定义中的上游 Feed 依赖
+                  mk_txt = re.sub(r'\\\r?\n', ' ', open(mk_p, encoding="utf-8", errors="ignore").read())
+                  for dm in re.findall(r'DEPENDS[+:]*=([^\n]+)', mk_txt):
                       for tok in dm.split():
                           tok = tok.strip("\\")
-                          if not tok.startswith("+") or tok.startswith("+@"):
+                          if not tok.startswith("+") or tok.startswith("+@") or "$" in tok:
                               continue
                           dep = tok[1:]
                           if ":" in dep:
@@ -2078,6 +2142,7 @@ jobs:
           IMG_VERSION=""
           POST_CHECKS_DONE="false"
           COLLECTED_FILES=()
+          FOUND_ARTIFACTS_ALL=()
           STD_SYSUP_SIZE=0
           PRO_SYSUP_SIZE=0
 
@@ -2102,7 +2167,6 @@ jobs:
             if [ "$FIRST_PASS" = "true" ]; then
               FIRST_PASS="false"
             else
-              rm -rf /tmp/init_logs
               AVAIL_KB=$(df -Pk . | awk 'NR==2{print $4}' || echo 0)
               if [ "$AVAIL_KB" -gt 0 ] && [ "$AVAIL_KB" -lt 6291456 ]; then
                 echo "::warning::根分区剩余可用空间仅 $((AVAIL_KB / 1024)) MiB（低于 6 GiB），增量编译可能空间吃紧！"
@@ -2132,7 +2196,11 @@ jobs:
               rm -f "$OWRT_DIR/files/usr/libexec/mihomo" "$OWRT_DIR/files/usr/bin/mihomo"
             fi
 
-            # 调用 PonWRT-TYFZA1 原生 build.sh（应用 RTL9617C Overlay + 锁定 Feeds + defconfig + 编译 PE/OMCI/OpenWrt/FIT），内置三阶降并发容错重试
+            echo ">>> 校验运行时输入与 FIT 签名目录状态:"
+            ls -lh "$TYFZA1_RUNTIME_INPUTS" "$TYFZA1_SIGNING_KEYS" 2>/dev/null || true
+
+            # 调用 PonWRT-TYFZA1 原生 build.sh（应用 RTL9617C Overlay + 锁定 Feeds + defconfig + 编译 PE/OMCI/OpenWrt/FIT）
+            # 三阶容错：-j$(nproc) -> -j(nproc-2) -> MAKEFLAGS="V=s" 穿透 build.sh + 直连 make -j1 V=s 兜底确保输出真实报错命令
             BUILD_LOG="$TYFZA1_ROOT/artifacts/build-${EDITION}.log"
             MAKE_RC=0
             set +e
@@ -2148,8 +2216,32 @@ jobs:
               set -e
               if [ "$MAKE_RC" -ne 0 ]; then
                 [ "$CANCELLED" -eq 1 ] || [ "$MAKE_RC" -ge 128 ] && exit "$MAKE_RC"
-                echo "::warning::[${EDITION}] 降并发重试仍失败 (exit ${MAKE_RC})，转为单线程 V=s 输出完整除错日志..."
-                V=s TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
+                echo "::warning::[${EDITION}] 降并发重试仍失败 (exit ${MAKE_RC})，通过 MAKEFLAGS=\"V=s\" 穿透 build.sh 单线程输出完整报错栈..."
+                echo "===== 失败现场磁盘与 Rootfs 体积诊断 ====="
+                df -hT / || true
+                du -sh "$OWRT_DIR"/build_dir/target-*/root-* "$OWRT_DIR"/build_dir/target-*/linux-* "$OWRT_DIR"/bin/targets/*/* 2>/dev/null || true
+                set +e
+                MAKEFLAGS="V=s" TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
+                MAKE_RC=${PIPESTATUS[0]}
+                set -e
+                if [ "$MAKE_RC" -ne 0 ]; then
+                  # 若 build.sh 内部屏蔽了 MAKEFLAGS 导致仍提示重新执行 V=s，则直连 make -C sources/openwrt -j1 V=s 捕获精确失败命令
+                  if tail -n 30 "$BUILD_LOG" | grep -q 're-run make with -j1 V=s'; then
+                    echo "===== build.sh 屏蔽了 MAKEFLAGS，直连 make -C sources/openwrt -j1 V=s 抓取精确出错命令 ====="
+                    set +e
+                    make -C "$OWRT_DIR" -j1 V=s </dev/null 2>&1 | tee -a "$BUILD_LOG"
+                    MAKE_RC=${PIPESTATUS[0]}
+                    set -e
+                  fi
+                  if [ "$MAKE_RC" -ne 0 ]; then
+                    echo "===== [${EDITION}] 关键错误摘要（供直接定位） ====="
+                    grep -iE '(ERROR:|Error [0-9]+|too big|exceeds|No space left|mkimage|sign|failed to|fatal:|cannot find|No such file)' "$BUILD_LOG" | tail -n 60 || true
+                    echo "::error::[${EDITION}] build.sh 单线程诊断确认失败 (exit ${MAKE_RC})，请查看上方关键错误摘要或下载 tyfza1-build-logs 排查！"
+                    exit "$MAKE_RC"
+                  fi
+                  echo "[OK][${EDITION}] 直连单线程重试通过，补跑 build.sh 完成镜像收尾..."
+                  TYFZA1_CONFIG="$EDITION_CFG_REL" sh port/scripts/build.sh sources/openwrt 1 </dev/null 2>&1 | tee -a "$BUILD_LOG"
+                fi
               fi
             fi
 
@@ -2200,44 +2292,71 @@ jobs:
             mkdir -p "$REL_STAGE"
             timeout 300 sh scripts/package_release.sh sources/openwrt "$REL_STAGE" </dev/null
 
+            echo "===== [${EDITION}] package_release.sh 原始产出清单 ====="
+            ls -lh "$REL_STAGE"
+
             IMG_VERSION=$(detect_img_version)
             PREFIX="tyfza1-rtl9617c-${IMG_VERSION}-${UPSTREAM_DATE}-${EDITION}"
 
-            # 归档核心刷机产物并记录 sysupgrade 大小
+            # 归档核心刷机产物、校验二进制魔数（对齐 PonWrt-v13.yml）并按 BUILD_FORMAT / INCLUDE_METADATA 筛选
+            detect_magic_tag() {
+              python3 - "$1" << 'PYEOF'
+          import sys
+          try:
+              h = open(sys.argv[1], "rb").read(8)
+          except Exception:
+              print("unknown"); sys.exit(0)
+          hex4 = h[:4].hex()
+          if hex4 == "d00dfeed": print("FIT/ITB (0xd00dfeed)")
+          elif hex4 == "55424923": print("UBI# (0x55424923)")
+          elif hex4 == "73797375": print("sysupgrade-tar")
+          elif h[:2] == b"\x1f\x8b": print("gzip-archive")
+          else: print(f"raw/firmware (0x{hex4})")
+          PYEOF
+            }
+
             [ -s "$REL_STAGE/sysupgrade.bin" ] || { echo "::error::[${EDITION}] 未生成 sysupgrade.bin！"; exit 1; }
             SYSUP_NAME="${PREFIX}-sysupgrade.bin"
             cp -f "$REL_STAGE/sysupgrade.bin" "$OUT_DIR/$SYSUP_NAME"
             COLLECTED_FILES+=("$SYSUP_NAME")
+            FOUND_ARTIFACTS_ALL+=("SYSUPGRADE.BIN")
             SYSUP_BYTES=$(stat -c%s "$OUT_DIR/$SYSUP_NAME")
+            SYSUP_MAGIC=$(detect_magic_tag "$OUT_DIR/$SYSUP_NAME")
             if [ "$EDITION" = "Std" ]; then STD_SYSUP_SIZE="$SYSUP_BYTES"; else PRO_SYSUP_SIZE="$SYSUP_BYTES"; fi
-            echo "[OK] 归档: ${SYSUP_NAME} ($((SYSUP_BYTES / 1048576)) MiB)"
+            echo "[OK] 归档: ${SYSUP_NAME} ($((SYSUP_BYTES / 1048576)) MiB · ${SYSUP_MAGIC})"
 
-            if [ -s "$REL_STAGE/tyfza1-telnet-install.tar.gz" ]; then
+            if [ "${IMG_FMT_MODE:-all}" != "sysupgrade" ] && [ -s "$REL_STAGE/tyfza1-telnet-install.tar.gz" ]; then
               TELNET_NAME="${PREFIX}-telnet-install.tar.gz"
               cp -f "$REL_STAGE/tyfza1-telnet-install.tar.gz" "$OUT_DIR/$TELNET_NAME"
               COLLECTED_FILES+=("$TELNET_NAME")
-              echo "[OK] 归档: ${TELNET_NAME}"
+              FOUND_ARTIFACTS_ALL+=("TELNET-INSTALL.TAR.GZ")
+              TELNET_BYTES=$(stat -c%s "$OUT_DIR/$TELNET_NAME")
+              TELNET_MAGIC=$(detect_magic_tag "$OUT_DIR/$TELNET_NAME")
+              echo "[OK] 归档: ${TELNET_NAME} ($((TELNET_BYTES / 1048576)) MiB · ${TELNET_MAGIC})"
             fi
 
-            if [ "${INCLUDE_APK_VAL:-Y}" = "Y" ] && [ -s "$REL_STAGE/tyfza1-apk.tar.gz" ]; then
+            if [ "${IMG_FMT_MODE:-all}" = "all" ] && [ "${INCLUDE_APK_VAL:-Y}" = "Y" ] && [ -s "$REL_STAGE/tyfza1-apk.tar.gz" ]; then
               APK_NAME="${PREFIX}-apk.tar.gz"
               cp -f "$REL_STAGE/tyfza1-apk.tar.gz" "$OUT_DIR/$APK_NAME"
               COLLECTED_FILES+=("$APK_NAME")
-              echo "[OK] 归档: ${APK_NAME}"
+              FOUND_ARTIFACTS_ALL+=("APK.TAR.GZ")
+              APK_BYTES=$(stat -c%s "$OUT_DIR/$APK_NAME")
+              echo "[OK] 归档: ${APK_NAME} ($((APK_BYTES / 1048576)) MiB · gzip-archive)"
             fi
 
-            if [ -f "$REL_STAGE/COPYING" ] && [ ! -f "$OUT_DIR/COPYING" ]; then
+            if [ "${INCLUDE_SOURCE_VAL:-Y}" = "Y" ] && [ -f "$REL_STAGE/COPYING" ] && [ ! -f "$OUT_DIR/COPYING" ]; then
               cp -f "$REL_STAGE/COPYING" "$OUT_DIR/COPYING"
               COLLECTED_FILES+=("COPYING")
             fi
 
-            # 附带 buildinfo / profiles.json 与已审计的最终配置便于溯源
-            cp -f "$OWRT_DIR/.config" "$OUT_DIR/${PREFIX}.config"
-            COLLECTED_FILES+=("${PREFIX}.config")
-            PJSON_FOUND=$(find "$OWRT_DIR/bin/targets" -maxdepth 3 -name 'profiles.json' 2>/dev/null | awk 'NR==1' || true)
-            if [ -n "$PJSON_FOUND" ] && [ -s "$PJSON_FOUND" ]; then
-              cp -f "$PJSON_FOUND" "$OUT_DIR/profiles-rtl9617c-${EDITION}.json"
-              COLLECTED_FILES+=("profiles-rtl9617c-${EDITION}.json")
+            if [ "${INCLUDE_METADATA_VAL:-Y}" = "Y" ]; then
+              cp -f "$OWRT_DIR/.config" "$OUT_DIR/${PREFIX}.config"
+              COLLECTED_FILES+=("${PREFIX}.config")
+              PJSON_FOUND=$(find "$OWRT_DIR/bin/targets" -maxdepth 3 -name 'profiles.json' 2>/dev/null | awk 'NR==1' || true)
+              if [ -n "$PJSON_FOUND" ] && [ -s "$PJSON_FOUND" ]; then
+                cp -f "$PJSON_FOUND" "$OUT_DIR/profiles-rtl9617c-${EDITION}.json"
+                COLLECTED_FILES+=("profiles-rtl9617c-${EDITION}.json")
+              fi
             fi
 
             PASS_END=$(date +%s)
@@ -2297,6 +2416,8 @@ jobs:
           )
 
           FILES_JSON=$(printf '%s\n' "${COLLECTED_FILES[@]}" | jq -R . | jq -s .)
+          ARTS_JSON='[]'
+          [ "${#FOUND_ARTIFACTS_ALL[@]}" -gt 0 ] && ARTS_JSON=$(printf '%s\n' "${FOUND_ARTIFACTS_ALL[@]}" | sort -u | jq -R . | jq -s .)
           jq -n \
             --arg img_version "$IMG_VERSION" --arg upstream_date "$UPSTREAM_DATE" \
             --arg upstream_commit_time "$UPSTREAM_COMMIT_TIME" \
@@ -2306,14 +2427,14 @@ jobs:
             --arg post_checks_done "$POST_CHECKS_DONE" \
             --argjson std_sysup_bytes "$STD_SYSUP_SIZE" \
             --argjson pro_sysup_bytes "$PRO_SYSUP_SIZE" \
-            --argjson files "$FILES_JSON" \
+            --argjson files "$FILES_JSON" --argjson actual_artifacts "$ARTS_JSON" \
             --argjson mod_audit "$AUDIT_MERGED_JSON" \
             '{
               img_version: $img_version, upstream_date: $upstream_date,
               upstream_commit_time: $upstream_commit_time, upstream_commit_hash: $upstream_commit_hash,
               rust_ver: $rust_ver, has_custom_pass: $has_custom_pass, post_checks_done: $post_checks_done,
               std_sysup_bytes: $std_sysup_bytes, pro_sysup_bytes: $pro_sysup_bytes,
-              files: $files,
+              files: $files, actual_artifacts: $actual_artifacts,
               built_std_pkgs: $mod_audit.built_std_pkgs,
               built_pro_pkgs: $mod_audit.built_pro_pkgs,
               built_ext_pro_pkgs: $mod_audit.built_ext_pro_pkgs
@@ -2331,21 +2452,19 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 7. 上传已校验固件产物与编译日志 (Upload Firmware Artifacts)
+      - name: 7. 上传已校验固件产物 (Upload Firmware Artifacts · 单目录扁平结构)
         uses: actions/upload-artifact@v7
         with:
           name: tyfza1-firmwares-${{ needs.prepare.outputs.tyfza1_short }}-${{ github.run_id }}
-          path: |
-            collected_firmware/*
-            tyfza1/artifacts/build-*.log
+          path: collected_firmware/*
           if-no-files-found: error
           retention-days: 7
 
-      - name: 8. 编译失败时上传诊断日志与配置 (Upload Failure Logs)
-        if: failure()
+      - name: 8. 上传编译日志与诊断配置 (Upload Build & Diagnostic Logs)
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: tyfza1-failure-logs-${{ needs.prepare.outputs.tyfza1_short }}-${{ github.run_id }}
+          name: tyfza1-build-logs-${{ needs.prepare.outputs.tyfza1_short }}-${{ github.run_id }}
           path: |
             tyfza1/artifacts/build-*.log
             tyfza1/artifacts/configs/*.config
@@ -2402,9 +2521,15 @@ jobs:
 
           meta_path = "all_firmwares/build-meta-tyfza1.json"
           if not os.path.isfile(meta_path):
+              for dp, _, fns in os.walk("all_firmwares"):
+                  if "build-meta-tyfza1.json" in fns:
+                      meta_path = os.path.join(dp, "build-meta-tyfza1.json")
+                      break
+          if not os.path.isfile(meta_path):
               print("::error::找不到构建元数据 build-meta-tyfza1.json！", file=sys.stderr)
               sys.exit(1)
 
+          fw_root = os.path.dirname(meta_path)
           meta = json.load(open(meta_path, "r", encoding="utf-8"))
           detected_ver = meta.get("img_version") or "SNAPSHOT"
           commit_time = meta.get("upstream_commit_time") or cfg["build_start_time"]
@@ -2413,7 +2538,7 @@ jobs:
 
           staged_files, hash_files = [], []
           for fn in meta.get("files", []):
-              src = os.path.join("all_firmwares", fn)
+              src = os.path.join(fw_root, fn)
               if not os.path.isfile(src) or os.path.getsize(src) == 0:
                   print(f"::error::预期产物文件遗失或损毁: {fn}", file=sys.stderr)
                   sys.exit(1)
@@ -2446,8 +2571,16 @@ jobs:
           has_custom_pass = meta.get("has_custom_pass") == "yes"
           country_label, tz_name, tz_posix = cfg["country_label"], cfg["tz_name"], cfg["tz_posix"]
 
+          img_fmt_mode = cfg.get("img_fmt", "all")
+          actual_arts = meta.get("actual_artifacts") or []
+          actual_fmt_label = " + ".join(actual_arts) if actual_arts else img_fmt_mode.upper()
+          fmt_note = f"请求筛选 `{img_fmt_mode}` · 实际产出 **`{actual_fmt_label}`**"
+          ccache_desc = f"已启用（上限 `{cfg.get('ccache_max_size', '1.5G')}`）" if cfg.get("enable_ccache", "Y") == "Y" else "已关闭"
+
           user_desc = "`root`" if login_user == "root" else f"`{login_user}`（完整 LuCI / SSH 权限，底层保留 `root` 并同步认证策略）"
+          user_note = "使用系统默认超级管理员账号 `root`。" if login_user == "root" else f"已自定义管理员账号 `{login_user}`（具 LuCI `rpcd` 与 SSH 完整管理权限），底层同步保留 `root` 并套用相同密码规则。"
           pass_desc = "已预置自定义密码（SHA-512 哈希写入，不于发布页明文显示）" if has_custom_pass else "保留默认（未覆写 / 沿用系统默认密码策略）"
+          pass_note = "已于构建时通过安全通道写入自定义密码（SHA-512 哈希，未明文公开）；首次登录后可于「系统 → 管理权」修改。" if has_custom_pass else "未覆写默认密码（沿用 PonWRT-TYFZA1 原厂默认策略），建议首次登录后立即至「系统 → 管理权」设置强密码。"
 
           built_std = set(meta.get("built_std_pkgs", []))
           built_pro = set(meta.get("built_pro_pkgs", []))
@@ -2522,6 +2655,7 @@ jobs:
               f"| **硬件平台** | {cfg['device_spec']} |",
               f"| **源码版本** | PonWRT-TYFZA1 `{detected_ver}`（`{cfg['branch_name']}` @ `{commit_hash}`） |",
               f"| **OMCI 工具链** | Rust `{meta.get('rust_ver', '1.96.1')}` (`aarch64-unknown-linux-musl`) + LLVM/Clang 18 |",
+              f"| **产物格式** | {fmt_note} |",
               f"| **构建规格** | `{edition_label}` |",
               f"| **回归校验** | {checks_desc} |",
               f"| **默认 LAN 地址** | `{lan_ip or '保留原厂默认'}`（主机名：`{hostname_val or '保留原厂默认'}`） |",
@@ -2529,14 +2663,21 @@ jobs:
               f"| **默认登录密码** | {pass_desc} |",
               f"| **国家/地区** | {country_label} |",
               f"| **系统时区** | `{tz_name}`（POSIX: `{tz_posix}`） |",
-              f"| **桌面主题** | {theme_desc} |",
+              f"| **桌面主题** | {theme_desc}（默认简体中文界面） |",
+              f"| **编译加速** | `ccache` {ccache_desc} |",
               f"| **发布保留策略** | {retain_desc} |",
               f"| **构建时间** | {cfg['build_start_time']} 开编 · {finish_time} 发布（Build `#{run_num}`） |",
+              "", "### 网络与默认登录说明", "",
+              f"- **网页后台 (LuCI)**：`http://{lan_ip or '192.168.1.1'}`（主机名 `{hostname_val or 'PonWrt-TYFZA1'}`）",
+              f"- **SSH 终端连线**：`ssh {login_user}@{lan_ip or '192.168.1.1'}`",
+              f"- **账号说明**：{user_note}",
+              f"- **密码说明**：{pass_note}",
               "", "### 版本阵容与产物说明", "", ver_intro, "",
               "| 代号 | 版本定位 | 文件名标识 | 预载模块摘要 |", "| :--- | :--- | :--- | :--- |", *ver_rows, "",
               "- `*-sysupgrade.bin`：已完成 FIT 签名的系统升级镜像，适用于已刷入 PonWRT 的 Web/命令行升级。",
-              "- `*-telnet-install.tar.gz`：首次从原厂系统通过 Telnet 刷入 PonWRT-TYFZA1 的安装归档包。",
-              "- `*-apk.tar.gz`：配套离线 APK 软件仓库归档（如启用 `INCLUDE_APK_TARBALL=Y`）。",
+              *(["- `*-telnet-install.tar.gz`：首次从原厂系统通过 Telnet 刷入 PonWRT-TYFZA1 的安装归档包。"] if any(f.endswith("telnet-install.tar.gz") for f in staged_files) else []),
+              *(["- `*-apk.tar.gz`：配套离线 APK 软件仓库归档。"] if any(f.endswith("apk.tar.gz") for f in staged_files) else []),
+              *(["- `PonWRT-TYFZA1-source-*.tar.gz`：对应上游锁定提交的 GPL 合规源码归档。"] if any(f.startswith("PonWRT-TYFZA1-source-") for f in staged_files) else []),
               "", "### 模块整合明细（Std / Pro）", "", "#### ✅ Std 标准版 — 已整合编译模块（含 TYFZA1 原生光猫 PON/OMCI/PE 驱动）", "",
           ]
           notes_parts.extend(["| 套件模块 | 说明 | 状态 |", "| :--- | :--- | :---: |", *std_inc] if std_inc else ["- 仅保留 TYFZA1 原生光猫基础系统"])
@@ -2561,7 +2702,7 @@ jobs:
 
           open("release_notes.md", "w", encoding="utf-8").write("\n".join(notes_parts))
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
-              f.write(f"release_tag={release_tag}\ndetected_ver={detected_ver}\nedition_label={edition_label}\n")
+              f.write(f"release_tag={release_tag}\ndetected_ver={detected_ver}\nedition_label={edition_label}\nactual_fmt_label={actual_fmt_label}\n")
           print(f"[OK] 已校验并整理 {len(staged_files)} 个发布文件，发布标签: {release_tag} ({edition_label})")
           PYEOF
 
@@ -2570,7 +2711,7 @@ jobs:
         with:
           tag_name: ${{ steps.prep_release.outputs.release_tag }}
           target_commitish: ${{ github.sha }}
-          name: "TYFZA1 (RTL9617C 2.5G) ${{ steps.prep_release.outputs.detected_ver }} (${{ steps.prep_release.outputs.edition_label }}) · ${{ steps.prep_release.outputs.release_tag }}"
+          name: "TYFZA1 (RTL9617C 2.5G) ${{ steps.prep_release.outputs.detected_ver }} (${{ steps.prep_release.outputs.actual_fmt_label }} · ${{ steps.prep_release.outputs.edition_label }}) · ${{ steps.prep_release.outputs.release_tag }}"
           body_path: release_notes.md
           files: |
             release_assets/*
