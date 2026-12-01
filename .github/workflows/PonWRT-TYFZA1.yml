@@ -6,7 +6,7 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
 # （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
-# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -1598,7 +1598,7 @@ jobs:
           if n == 0:
               new_content, n = re.subn(
                   r'(while\s+read(?:\s+-r)?\s+([A-Za-z_][A-Za-z0-9_]*)\b[^\n]*(?:;\s*|\n\s*)do\n)',
-                  rf'\1\t\tcase "${{\2}}" in {case_pat}) echo "$SELF: ${{\2}}: skipped (prebuilt binary whitelist)"; continue ;; esac\n',
+                  r'\1\t\tcase "${\2}" in ' + case_pat + r') echo "$SELF: ${\2}: skipped (prebuilt binary whitelist)"; continue ;; esac\n',
                   content,
               )
           if n == 0:
@@ -2177,12 +2177,15 @@ jobs:
 
             # 编译后配置与 Rootfs 产物防静默覆盖审计（确认 build.sh 未冲掉已选插件与预置二进制）
             if [ "$EXPECT_NIKKI" = "true" ]; then
-              grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$OWRT_DIR/.config"                 || { echo "::error::[${EDITION}] build.sh 执行后 sources/openwrt/.config 中 Nikki 被意外覆盖丢失！"; exit 1; }
+              grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$OWRT_DIR/.config" \
+                || { echo "::error::[${EDITION}] build.sh 执行后 sources/openwrt/.config 中 Nikki 被意外覆盖丢失！"; exit 1; }
               ROOT_DIR_BUILT=$(find "$OWRT_DIR/build_dir" -maxdepth 2 -type d -name 'root-*' 2>/dev/null | awk 'NR==1' || true)
               if [ -n "$ROOT_DIR_BUILT" ]; then
-                [ -x "$ROOT_DIR_BUILT/usr/libexec/mihomo" ]                   || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失预置 /usr/libexec/mihomo（可能被 build.sh 清理了 files/）！"; exit 1; }
+                [ -x "$ROOT_DIR_BUILT/usr/libexec/mihomo" ] \
+                  || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失预置 /usr/libexec/mihomo（可能被 build.sh 清理了 files/）！"; exit 1; }
                 if [ "${EXCLUDE_YQ:-false}" != "true" ]; then
-                  [ -x "$ROOT_DIR_BUILT/usr/bin/yq" ]                     || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失 /usr/bin/yq 可执行文件！"; exit 1; }
+                  [ -x "$ROOT_DIR_BUILT/usr/bin/yq" ] \
+                    || { echo "::error::[${EDITION}] Rootfs (${ROOT_DIR_BUILT}) 缺失 /usr/bin/yq 可执行文件！"; exit 1; }
                 fi
                 echo "[OK][${EDITION}] Rootfs 后置校验通过: mihomo & yq 均已正确落盘 (${ROOT_DIR_BUILT})"
               fi
