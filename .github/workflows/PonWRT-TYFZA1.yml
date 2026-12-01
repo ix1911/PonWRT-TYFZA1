@@ -6,7 +6,7 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
 # （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
-# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败；v4.3 识别上游 build.sh 原生托管 luci-theme-argon 受管符号链接并避免覆盖，导出配置前自动补齐 Argon 勾选项并在编译后执行二次审计）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败；v4.3 识别上游 build.sh 原生托管 luci-theme-argon 受管符号链接；v5 彻底适配 build.sh 生命周期：取消预 overlay 阶段 defconfig（杜绝 luci-app-tyfza1-pon 等 TYFZA1 原生套件被误删），将 Nikki/yq/rtp2httpd 转为原生本地 package 分阶段注入、显式写入 curl 等 feed 依赖并保持上游 feeds 树纯净）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -475,7 +475,7 @@ jobs:
               "need_pro": need_pro, "en_std_plg": en_std_plg, "en_pro_plg": en_pro_plg,
               "std_modules": std_modules, "pro_modules": pro_modules, "extra_pro_modules": extra_pro_modules,
               "enable_bbr": enable_bbr, "enable_argon": enable_argon,
-              "need_nikki": need_nikki, "need_nikki_std": need_nikki_std, "need_rtp": need_rtp,
+              "need_nikki": need_nikki, "need_nikki_std": need_nikki_std, "need_rtp": need_rtp, "need_rtp_std": need_rtp_std,
               "exclude_yq": exclude_yq, "has_pro_plugins": has_pro_plugins,
               "keep_manual": keep_man_int, "keep_auto": keep_aut_int,
           }, ensure_ascii=False))
@@ -502,6 +502,7 @@ jobs:
           NEED_NIKKI=$(printf '%s' "$PLAN_JSON" | jq -r '.need_nikki')
           NEED_NIKKI_STD=$(printf '%s' "$PLAN_JSON" | jq -r '.need_nikki_std')
           NEED_RTP=$(printf '%s' "$PLAN_JSON" | jq -r '.need_rtp')
+          NEED_RTP_STD=$(printf '%s' "$PLAN_JSON" | jq -r '.need_rtp_std')
           EXCLUDE_YQ=$(printf '%s' "$PLAN_JSON" | jq -r '.exclude_yq')
           HAS_PRO_PLUGINS=$(printf '%s' "$PLAN_JSON" | jq -r '.has_pro_plugins')
           KEEP_MAN_INT=$(printf '%s' "$PLAN_JSON" | jq -r '.keep_manual')
@@ -711,7 +712,7 @@ jobs:
             --arg need_pro "$NEED_PRO" --arg en_std_plg "$EN_STD_PLG" --arg en_pro_plg "$EN_PRO_PLG" \
             --argjson std_modules "$STD_MODULES_JSON" --argjson pro_modules "$PRO_MODULES_JSON" --argjson extra_pro_modules "$EXTRA_PRO_MODULES_JSON" \
             --arg enable_bbr "$ENABLE_BBR" --arg enable_argon "$ENABLE_ARGON" \
-            --arg need_nikki "$NEED_NIKKI" --arg need_nikki_std "$NEED_NIKKI_STD" --arg need_rtp "$NEED_RTP" \
+            --arg need_nikki "$NEED_NIKKI" --arg need_nikki_std "$NEED_NIKKI_STD" --arg need_rtp "$NEED_RTP" --arg need_rtp_std "$NEED_RTP_STD" \
             --arg exclude_yq "$EXCLUDE_YQ" --arg has_pro_plugins "$HAS_PRO_PLUGINS" \
             --arg enable_ccache "$EN_CCACHE" --arg ccache_max_size "$CCACHE_LIMIT" \
             --arg rust_toolchain_ver "$RUST_VER" \
@@ -731,7 +732,7 @@ jobs:
               need_pro: $need_pro, en_std_plg: $en_std_plg, en_pro_plg: $en_pro_plg,
               std_modules: $std_modules, pro_modules: $pro_modules, extra_pro_modules: $extra_pro_modules,
               enable_bbr: $enable_bbr, enable_argon: $enable_argon,
-              need_nikki: $need_nikki, need_nikki_std: $need_nikki_std, need_rtp2httpd: $need_rtp,
+              need_nikki: $need_nikki, need_nikki_std: $need_nikki_std, need_rtp2httpd: $need_rtp, need_rtp2httpd_std: $need_rtp_std,
               exclude_yq: $exclude_yq, has_pro_plugins: $has_pro_plugins,
               enable_ccache: $enable_ccache, ccache_max_size: $ccache_max_size,
               rust_toolchain_ver: $rust_toolchain_ver,
@@ -843,7 +844,7 @@ jobs:
               "NEED_PRO": "need_pro", "EN_STD_PLG": "en_std_plg", "EN_PRO_PLG": "en_pro_plg",
               "ENABLE_BBR": "enable_bbr", "ENABLE_ARGON": "enable_argon",
               "NEED_NIKKI": "need_nikki", "NEED_NIKKI_STD": "need_nikki_std",
-              "NEED_RTP2HTTPD": "need_rtp2httpd", "EXCLUDE_YQ": "exclude_yq",
+              "NEED_RTP2HTTPD": "need_rtp2httpd", "NEED_RTP2HTTPD_STD": "need_rtp2httpd_std", "EXCLUDE_YQ": "exclude_yq",
               "ENABLE_CCACHE": "enable_ccache", "CCACHE_MAX_SIZE_VAL": "ccache_max_size",
               "RUST_TOOLCHAIN_VER_VAL": "rust_toolchain_ver",
               "RUN_CHECKS_VAL": "run_checks", "RUN_PE_DEEP_VAL": "run_pe_deep",
@@ -1298,7 +1299,7 @@ jobs:
             tyfza1-ccache-${{ needs.prepare.outputs.tyfza1_short }}-
             tyfza1-ccache-
 
-      - name: 5. 注入插件 Feeds/主题并写入固件预设 (Patch Feeds & Firmware Presets)
+      - name: 5. 预置本地插件包、保护白名单并写入固件预设 (Stage Local Packages & Presets)
         timeout-minutes: 15
         working-directory: ./tyfza1/sources/openwrt
         env:
@@ -1310,13 +1311,13 @@ jobs:
           export GIT_ASKPASS=true
           GIT_NET_OPTS=(-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=45)
 
-          # 确定当前生效的 feeds 配置文件（优先 feeds.conf，其次 feeds.conf.default）
-          FEEDS_CONF="feeds.conf"
-          [ -f "$FEEDS_CONF" ] || FEEDS_CONF="feeds.conf.default"
-          [ -f "$FEEDS_CONF" ] || touch "$FEEDS_CONF"
-          sed -i 's/\r$//' "$FEEDS_CONF"
+          # 【架构说明】PonWRT-TYFZA1 的 port/scripts/build.sh 会在编译时按锁定提交刷新 packages/luci feeds
+          # 并按 TYFZA1_CONFIG 选择性安装 feed 套件。因此本步骤不改写 feeds.conf、不污染 feeds/luci、不执行 feeds install -a，
+          # 而是将第三方套件规范化后以原生 package 形式按需落盘（Std 所需直接入 package/，Pro 专属暂存 /tmp/staged_pro_pkgs/）。
+          STAGE_PRO="/tmp/staged_pro_pkgs"
+          rm -rf "$STAGE_PRO"
+          mkdir -p "$STAGE_PRO" package
 
-          # 通用规范化函数：修正从 feeds/ 或外部仓库迁入 package/ 后的相对 include 路径（luci.mk / meson.mk / lang/*.mk）
           normalize_local_makefile() {
             local mk="$1"
             [ -f "$mk" ] || return 0
@@ -1328,97 +1329,52 @@ jobs:
               "$mk"
           }
 
-          # 1) 注入并修补 Nikki Feed（移除源码版 mihomo，改用预置 arm64 Alpha-Smart 核心）
+          # 1) 准备 Nikki 本地套件（移除源码版 mihomo，改用预置 arm64 Alpha-Smart 核心；不改动 feeds.conf）
+          PREBUILT_YQ_USED="false"
           if [ "$NEED_NIKKI" = "true" ]; then
-            sed -i '/nikki/d' "$FEEDS_CONF"
-            [ -n "$(tail -c1 "$FEEDS_CONF" 2>/dev/null)" ] && echo "" >> "$FEEDS_CONF"
-            echo 'src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main' >> "$FEEDS_CONF"
-
-            rm -rf feeds/nikki
+            rm -rf /tmp/nikki_repo
             for attempt in 1 2 3; do
-              if timeout 180 git "${GIT_NET_OPTS[@]}" clone --depth 1 --single-branch -b main https://github.com/nikkinikki-org/OpenWrt-nikki.git feeds/nikki </dev/null; then
+              if timeout 180 git "${GIT_NET_OPTS[@]}" clone --depth 1 --single-branch -b main https://github.com/nikkinikki-org/OpenWrt-nikki.git /tmp/nikki_repo </dev/null; then
                 break
               fi
-              rm -rf feeds/nikki
-              [ "$attempt" -eq 3 ] && { echo "::error::拉取 OpenWrt-nikki Feed 失败！"; exit 1; }
+              rm -rf /tmp/nikki_repo
+              [ "$attempt" -eq 3 ] && { echo "::error::拉取 OpenWrt-nikki 仓库失败！"; exit 1; }
               sleep $((attempt * 4))
             done
 
-            rm -rf feeds/nikki/mihomo feeds/nikki/mihomo-*
-            find feeds/nikki -name Makefile -exec sed -i -E 's/\+mihomo(-[a-zA-Z0-9_-]+)?([[:space:]]|\\|$)/\2/g' {} +
+            rm -rf /tmp/nikki_repo/.git /tmp/nikki_repo/mihomo /tmp/nikki_repo/mihomo-*
+            find /tmp/nikki_repo -name Makefile -exec sed -i -E 's/\+mihomo(-[a-zA-Z0-9_-]+)?([[:space:]]|\\|$)/\2/g' {} +
             if [ "${EXCLUDE_YQ:-false}" = "true" ]; then
-              echo "::warning::已侦测到显式排除 -yq，将同步剔除 feeds/nikki 中的 +yq 依赖（请自行确保运行期配置兼容）"
-              find feeds/nikki -name Makefile -exec sed -i -E 's/[[:space:]]*\+yq\b//g' {} +
+              echo "::warning::已侦测到显式排除 -yq，将同步剔除 nikki 中的 +yq 依赖（请自行确保运行期配置兼容）"
+              find /tmp/nikki_repo -name Makefile -exec sed -i -E 's/[[:space:]]*\+yq\b//g' {} +
             fi
-            rm -rf feeds/packages/net/mihomo feeds/packages/net/mihomo-*
-          fi
 
-          # 2) 清理旧版 rtp2httpd 并提前集成 stackia 原生 C 版及其 LuCI 界面（同步规范化相对 include 路径）
-          if [ "$NEED_RTP2HTTPD" = "true" ]; then
-            rm -rf feeds/packages/net/rtp2httpd feeds/luci/applications/luci-app-rtp2httpd \
-              package/feeds/packages/rtp2httpd package/feeds/luci/luci-app-rtp2httpd \
-              package/rtp2httpd package/luci-app-rtp2httpd
-            if [ ! -d /tmp/rtp2httpd/openwrt-support/rtp2httpd ] || [ ! -d /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd ]; then
-              echo "::error::rtp2httpd 仓库目录结构异常，未找到 openwrt-support/rtp2httpd 或 luci-app-rtp2httpd！"
-              ls -la /tmp/rtp2httpd /tmp/rtp2httpd/openwrt-support 2>/dev/null || true
-              exit 1
-            fi
-            mkdir -p package
-            cp -rf /tmp/rtp2httpd/openwrt-support/rtp2httpd package/rtp2httpd
-            cp -rf /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd package/luci-app-rtp2httpd
-            [ -f package/rtp2httpd/Makefile.versioned ] && mv -f package/rtp2httpd/Makefile.versioned package/rtp2httpd/Makefile
-            [ -f package/luci-app-rtp2httpd/Makefile.versioned ] && mv -f package/luci-app-rtp2httpd/Makefile.versioned package/luci-app-rtp2httpd/Makefile
-            normalize_local_makefile package/rtp2httpd/Makefile
-            normalize_local_makefile package/luci-app-rtp2httpd/Makefile
-            rm -rf /tmp/rtp2httpd
-            echo "[OK] 已集成并规范化 package/rtp2httpd 与 package/luci-app-rtp2httpd"
-          fi
+            NIKKI_DST="$STAGE_PRO"
+            [ "${NEED_NIKKI_STD:-false}" = "true" ] && NIKKI_DST="package"
 
-          # 3) 兼容上游 build.sh 原生托管的 luci-theme-argon（避免提前写入普通目录导致 "already exists and is not a managed symlink"）
-          UPSTREAM_MANAGED_ARGON="false"
-          if grep -rq 'luci-theme-argon' ../../port/ 2>/dev/null; then
-            UPSTREAM_MANAGED_ARGON="true"
-            if [ -e package/luci-theme-argon ] && [ ! -L package/luci-theme-argon ]; then
-              rm -rf package/luci-theme-argon
-            fi
-            echo "[OK] 检测到上游 port/scripts/build.sh 原生托管 luci-theme-argon（自动拉取并创建受管符号链接），跳过手动克隆以避免冲突"
-          elif [ "$ENABLE_ARGON" = "Y" ]; then
-            if [ -z "$(find -L feeds package -maxdepth 5 -type d -name 'luci-theme-argon' -print -quit 2>/dev/null)" ]; then
-              echo "[INFO] 上游 Feeds 与 port/ 均未内置 luci-theme-argon，自动兜底拉取官方 jerrykuku/luci-theme-argon..."
-              rm -rf package/luci-theme-argon
-              for attempt in 1 2 3; do
-                if timeout 120 git "${GIT_NET_OPTS[@]}" clone --depth 1 --single-branch https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon </dev/null; then
-                  break
-                fi
-                rm -rf package/luci-theme-argon
-                [ "$attempt" -eq 3 ] && { echo "::error::拉取 luci-theme-argon 失败！"; exit 1; }
-                sleep $((attempt * 4))
-              done
-              rm -rf package/luci-theme-argon/.git
-              normalize_local_makefile package/luci-theme-argon/Makefile
-              echo "[OK] 已安装并规范化 package/luci-theme-argon"
-            fi
-          fi
-          echo "UPSTREAM_MANAGED_ARGON=${UPSTREAM_MANAGED_ARGON}" >> "$GITHUB_ENV"
-          if [ "$ENABLE_ARGON" = "Y" ]; then
-            find feeds/luci/collections/ -name "Makefile" -exec sed -i 's/luci-theme-bootstrap/luci-theme-argon/g' {} + || true
-          fi
+            for sub in nikki luci-app-nikki; do
+              if [ -d "/tmp/nikki_repo/$sub" ]; then
+                rm -rf "package/$sub" "$STAGE_PRO/$sub"
+                cp -rf "/tmp/nikki_repo/$sub" "$NIKKI_DST/$sub"
+                normalize_local_makefile "$NIKKI_DST/$sub/Makefile"
+                echo "[OK] 已准备原生套件: ${NIKKI_DST}/${sub}"
+              else
+                echo "::error::OpenWrt-nikki 仓库中未找到预期目录 '${sub}'！"
+                exit 1
+              fi
+            done
+            rm -rf /tmp/nikki_repo
 
-          # 4) 仅刷新本地索引（不拉远端覆盖锁定提交），随后先补齐缺失的 yq 与外部 Pro 套件再统一 feeds install
-          ./scripts/feeds update -i
-
-          PREBUILT_YQ_USED="false"
-          if [ "$NEED_NIKKI" = "true" ]; then
+            # 自动检测上游 feeds/packages 是否存在 yq；不存在则自动封装官方 mikefarah/yq arm64 静态二进制套件
             if [ "${EXCLUDE_YQ:-false}" = "true" ]; then
-              echo "::warning::已依用户设置 (-yq) 略过 yq 存在性强校验"
-            elif grep -qE '^Package:[[:space:]]*yq$' feeds/*.index 2>/dev/null \
-              || [ -n "$(find -L feeds package -maxdepth 6 -type f -path '*/yq/Makefile' -print -quit 2>/dev/null)" ]; then
-              echo "[OK] 已确认上游 Feeds 存在 yq 套件，Nikki 运行期依赖完整"
+              echo "::warning::已依用户设置 (-yq) 略过 yq 套件准备"
+            elif [ -n "$(find -L feeds package -maxdepth 6 -type f -path '*/yq/Makefile' -print -quit 2>/dev/null)" ]; then
+              echo "[OK] 已确认上游源码存在 yq 套件，Nikki 运行期依赖完整"
             else
-              echo "[INFO] 上游 Feeds 未收录 yq（PonWRT-TYFZA1 锁定 OpenWrt 源默认不含 yq），自动拉取官方 mikefarah/yq (${DEVICE_ARCH_VAL:-arm64}) 并封装为原生 package/yq 套件..."
+              echo "[INFO] 上游 Feeds 未收录 yq，自动拉取官方 mikefarah/yq (${DEVICE_ARCH_VAL:-arm64}) 并封装为原生 yq 套件..."
               YQ_ARCH="${DEVICE_ARCH_VAL:-arm64}"
-              rm -rf package/yq
-              mkdir -p package/yq/files
+              rm -rf "package/yq" "$STAGE_PRO/yq"
+              mkdir -p "${NIKKI_DST}/yq/files"
 
               YQ_TAG=""
               YQ_URL=""
@@ -1444,15 +1400,15 @@ jobs:
 
               echo "下载 yq (${YQ_VER} / ${YQ_ARCH}): ${YQ_URL}"
               curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 --speed-limit 1024 --speed-time 30 \
-                -o package/yq/files/yq "$YQ_URL"
-              [ -s package/yq/files/yq ] && file package/yq/files/yq | grep -qiE "ELF.*(aarch64|arm64)" \
+                -o "${NIKKI_DST}/yq/files/yq" "$YQ_URL"
+              [ -s "${NIKKI_DST}/yq/files/yq" ] && file "${NIKKI_DST}/yq/files/yq" | grep -qiE "ELF.*(aarch64|arm64)" \
                 || { echo "::error::下载的 yq (${YQ_ARCH}) 二进制 ELF 校验失败！"; exit 1; }
-              chmod 0755 package/yq/files/yq
+              chmod 0755 "${NIKKI_DST}/yq/files/yq"
 
-              python3 - "$YQ_VER" << 'PYEOF'
+              python3 - "$YQ_VER" "${NIKKI_DST}/yq/Makefile" << 'PYEOF'
           import sys
 
-          ver = sys.argv[1]
+          ver, out_mk = sys.argv[1], sys.argv[2]
           makefile = (
               "include $(TOPDIR)/rules.mk\n\n"
               "PKG_NAME:=yq\n"
@@ -1485,17 +1441,95 @@ jobs:
               "endef\n\n"
               "$(eval $(call BuildPackage,yq))\n"
           )
-          open("package/yq/Makefile", "w", encoding="utf-8", newline="\n").write(makefile)
+          open(out_mk, "w", encoding="utf-8", newline="\n").write(makefile)
           PYEOF
               PREBUILT_YQ_USED="true"
-              ls -lh package/yq/files/yq
-              echo "[OK] 已自动封装原生套件 package/yq (v${YQ_VER}, arm64 静态二进制，免 Go 工具链编译冲突)"
+              ls -lh "${NIKKI_DST}/yq/files/yq"
+              echo "[OK] 已封装原生套件 ${NIKKI_DST}/yq (v${YQ_VER}, arm64 静态二进制)"
+            fi
+
+            # 为 scripts/rstrip.sh 严格加入 mihomo*（及预置 yq）白名单，防止 strip 破坏 Go/UPX 二进制
+            if [ -f scripts/rstrip.sh ]; then
+              python3 - "$PREBUILT_YQ_USED" << 'PYEOF'
+          import re
+          import sys
+
+          protect_yq = (sys.argv[1] == "true")
+          path = "scripts/rstrip.sh"
+          content = open(path, "r", encoding="utf-8").read()
+          if "mihomo*" in content and (not protect_yq or '"yq"' in content or "|yq)" in content):
+              sys.exit(0)
+
+          find_extra = ' ! -name "mihomo*" ! -name "yq"' if protect_yq else ' ! -name "mihomo*"'
+          case_pat = '*mihomo*|*/yq|yq' if protect_yq else '*mihomo*'
+
+          new_content, n = re.subn(r'(find\s+"?\$\{?TARGETS\}?"?(?:[^\n]|\\\n)*?\s-type\s+f)\b', rf'\1{find_extra}', content)
+          if n == 0:
+              new_content, n = re.subn(
+                  r'(while\s+read(?:\s+-r)?\s+([A-Za-z_][A-Za-z0-9_]*)\b[^\n]*(?:;\s*|\n\s*)do\n)',
+                  r'\1\t\tcase "${\2}" in ' + case_pat + r') echo "$SELF: ${\2}: skipped (prebuilt binary whitelist)"; continue ;; esac\n',
+                  content,
+              )
+          if n == 0:
+              print("::error::scripts/rstrip.sh 白名单规则套用失败！为避免 strip 破坏 UPX/Go 预置二进制，已安全中止编译。", file=sys.stderr)
+              sys.exit(1)
+          open(path, "w", encoding="utf-8").write(new_content)
+          print(f"[OK] scripts/rstrip.sh 已加入预置二进制白名单 ({n} 处, protect_yq={protect_yq})")
+          PYEOF
             fi
           fi
+          echo "PREBUILT_YQ_USED=${PREBUILT_YQ_USED}" >> "$GITHUB_ENV"
 
-          # 5) 集成 EXTRA_PRO_MODULES 中的第三方 Git 仓库插件（放在 feeds install 前以便统一解析依赖）
+          # 2) 准备 rtp2httpd 原生 C 版及其 LuCI 界面（同步规范化相对 include 路径）
+          if [ "$NEED_RTP2HTTPD" = "true" ]; then
+            if [ ! -d /tmp/rtp2httpd/openwrt-support/rtp2httpd ] || [ ! -d /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd ]; then
+              echo "::error::rtp2httpd 仓库目录结构异常，未找到 openwrt-support/rtp2httpd 或 luci-app-rtp2httpd！"
+              ls -la /tmp/rtp2httpd /tmp/rtp2httpd/openwrt-support 2>/dev/null || true
+              exit 1
+            fi
+            RTP_DST="$STAGE_PRO"
+            [ "${NEED_RTP2HTTPD_STD:-false}" = "true" ] && RTP_DST="package"
+            rm -rf "package/rtp2httpd" "package/luci-app-rtp2httpd" "$STAGE_PRO/rtp2httpd" "$STAGE_PRO/luci-app-rtp2httpd"
+            cp -rf /tmp/rtp2httpd/openwrt-support/rtp2httpd "${RTP_DST}/rtp2httpd"
+            cp -rf /tmp/rtp2httpd/openwrt-support/luci-app-rtp2httpd "${RTP_DST}/luci-app-rtp2httpd"
+            [ -f "${RTP_DST}/rtp2httpd/Makefile.versioned" ] && mv -f "${RTP_DST}/rtp2httpd/Makefile.versioned" "${RTP_DST}/rtp2httpd/Makefile"
+            [ -f "${RTP_DST}/luci-app-rtp2httpd/Makefile.versioned" ] && mv -f "${RTP_DST}/luci-app-rtp2httpd/Makefile.versioned" "${RTP_DST}/luci-app-rtp2httpd/Makefile"
+            normalize_local_makefile "${RTP_DST}/rtp2httpd/Makefile"
+            normalize_local_makefile "${RTP_DST}/luci-app-rtp2httpd/Makefile"
+            rm -rf /tmp/rtp2httpd
+            echo "[OK] 已准备并规范化 ${RTP_DST}/rtp2httpd 与 ${RTP_DST}/luci-app-rtp2httpd"
+          fi
+
+          # 3) 检测上游 build.sh 是否原生托管 luci-theme-argon（避免提前写入普通目录导致 managed symlink 报错）
+          UPSTREAM_MANAGED_ARGON="false"
+          if grep -rq 'luci-theme-argon' ../../port/ 2>/dev/null; then
+            UPSTREAM_MANAGED_ARGON="true"
+            if [ -e package/luci-theme-argon ] && [ ! -L package/luci-theme-argon ]; then
+              rm -rf package/luci-theme-argon
+            fi
+            echo "[OK] 检测到上游 port/scripts/build.sh 原生托管 luci-theme-argon（自动拉取并创建受管符号链接），保持原样"
+          elif [ "$ENABLE_ARGON" = "Y" ]; then
+            if [ -z "$(find -L feeds package -maxdepth 5 -type d -name 'luci-theme-argon' -print -quit 2>/dev/null)" ]; then
+              echo "[INFO] 上游未托管 luci-theme-argon，自动兜底拉取官方 jerrykuku/luci-theme-argon..."
+              rm -rf package/luci-theme-argon
+              for attempt in 1 2 3; do
+                if timeout 120 git "${GIT_NET_OPTS[@]}" clone --depth 1 --single-branch https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon </dev/null; then
+                  break
+                fi
+                rm -rf package/luci-theme-argon
+                [ "$attempt" -eq 3 ] && { echo "::error::拉取 luci-theme-argon 失败！"; exit 1; }
+                sleep $((attempt * 4))
+              done
+              rm -rf package/luci-theme-argon/.git
+              normalize_local_makefile package/luci-theme-argon/Makefile
+              echo "[OK] 已安装并规范化 package/luci-theme-argon"
+            fi
+          fi
+          echo "UPSTREAM_MANAGED_ARGON=${UPSTREAM_MANAGED_ARGON}" >> "$GITHUB_ENV"
+
+          # 4) 准备 EXTRA_PRO_MODULES 中的第三方 Git 仓库插件（暂存至 /tmp/staged_pro_pkgs，Pro 编译前再落盘）
           if [ "$NEED_PRO" = "true" ] && [ "$EN_PRO_PLG" = "Y" ]; then
-            python3 - << 'PYEOF'
+            python3 - "$STAGE_PRO" << 'PYEOF'
           import hashlib
           import json
           import os
@@ -1503,6 +1537,7 @@ jobs:
           import shutil
           import sys
 
+          stage_dir = sys.argv[1]
           ext_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
           needed = [m for m in ext_mods if m.get("repo")]
           if not needed:
@@ -1539,13 +1574,6 @@ jobs:
                           except Exception:
                               pass
 
-          def clean_conflicts(name: str):
-              for base in ("feeds/luci/applications", "feeds/packages/net", "feeds/packages/utils",
-                           "package/feeds/luci", "package/feeds/packages", "package"):
-                  p = os.path.join(base, name)
-                  if os.path.lexists(p):
-                      shutil.rmtree(p, ignore_errors=True) if os.path.isdir(p) and not os.path.islink(p) else os.unlink(p)
-
           seen = set()
           for mod in needed:
               repo, pkg = mod["repo"], mod["pkg"]
@@ -1558,21 +1586,20 @@ jobs:
               installed = []
               root_mk = os.path.join(tmp_dir, "Makefile")
               if os.path.isfile(root_mk) and is_pkg_mk(root_mk):
-                  clean_conflicts(pkg)
-                  dst = os.path.join("package", pkg)
+                  dst = os.path.join(stage_dir, pkg)
+                  shutil.rmtree(dst, ignore_errors=True)
                   shutil.copytree(tmp_dir, dst)
                   normalize_pkg(dst)
                   installed.append(dst)
               else:
-                  clean_conflicts(pkg)
                   for dp, dns, fns in os.walk(tmp_dir):
                       rel = os.path.relpath(dp, tmp_dir)
                       if (0 if rel == "." else rel.count(os.sep) + 1) > 3:
                           dns[:] = []; continue
                       if "Makefile" in fns and is_pkg_mk(os.path.join(dp, "Makefile")):
                           dname = pkg if rel == "." else os.path.basename(dp)
-                          clean_conflicts(dname)
-                          dst = os.path.join("package", dname)
+                          dst = os.path.join(stage_dir, dname)
+                          shutil.rmtree(dst, ignore_errors=True)
                           shutil.copytree(dp, dst)
                           normalize_pkg(dst)
                           installed.append(dst)
@@ -1581,62 +1608,18 @@ jobs:
               if not installed:
                   print(f"::error::外部仓库 {repo} 中未找到有效 OpenWrt/LuCI Makefile！", file=sys.stderr)
                   sys.exit(1)
-              print(f"[OK][扩展 Pro 插件] 已安装 {pkg} -> {installed}")
+              print(f"[OK][扩展 Pro 插件] 已暂存 {pkg} -> {installed}")
           PYEOF
           fi
 
-          # 安装全部 Feed 套件（此时 package/yq、package/luci-theme-argon、package/rtp2httpd 均已就位）
-          ./scripts/feeds install -a
-          if [ "$NEED_NIKKI" = "true" ]; then
-            ./scripts/feeds install -a -f -p nikki || true
-            # 为 scripts/rstrip.sh 严格加入 mihomo*（及预置 yq）白名单，防止 strip 破坏 Go/UPX 二进制
-            if [ -f scripts/rstrip.sh ]; then
-              python3 - "$PREBUILT_YQ_USED" << 'PYEOF'
-          import re
-          import sys
-
-          protect_yq = (sys.argv[1] == "true")
-          path = "scripts/rstrip.sh"
-          content = open(path, "r", encoding="utf-8").read()
-          if "mihomo*" in content and (not protect_yq or '"yq"' in content or "|yq)" in content):
-              sys.exit(0)
-
-          find_extra = ' ! -name "mihomo*" ! -name "yq"' if protect_yq else ' ! -name "mihomo*"'
-          case_pat = '*mihomo*|*/yq|yq' if protect_yq else '*mihomo*'
-
-          new_content, n = re.subn(r'(find\s+"?\$\{?TARGETS\}?"?(?:[^\n]|\\\n)*?\s-type\s+f)\b', rf'\1{find_extra}', content)
-          if n == 0:
-              new_content, n = re.subn(
-                  r'(while\s+read(?:\s+-r)?\s+([A-Za-z_][A-Za-z0-9_]*)\b[^\n]*(?:;\s*|\n\s*)do\n)',
-                  r'\1\t\tcase "${\2}" in ' + case_pat + r') echo "$SELF: ${\2}: skipped (prebuilt binary whitelist)"; continue ;; esac\n',
-                  content,
-              )
-          if n == 0:
-              print("::error::scripts/rstrip.sh 白名单规则套用失败！为避免 strip 破坏 UPX/Go 预置二进制，已安全中止编译。", file=sys.stderr)
-              sys.exit(1)
-          open(path, "w", encoding="utf-8").write(new_content)
-          print(f"[OK] scripts/rstrip.sh 已加入预置二进制白名单 ({n} 处, protect_yq={protect_yq})")
-          PYEOF
-            fi
-          fi
-          rm -rf tmp
-
-          # 6) 写入网络、主机名、账密 SHA-512 哈希、时区、国家代码与 BBR 预设（使用独立 99-z-custom-preset 不覆盖 TYFZA1 原生 uci-defaults）
-          if [ -n "${LAN_IP_VAL:-}" ]; then
+          # 5) 写入网络、主机名、账密 SHA-512 哈希、默认 Argon 主题、时区、国家代码与 BBR 预设
+          #    （优先通过独立 files/etc/uci-defaults/99-z-custom-preset 生效，避免破坏上游 git 工作树）
+          if [ -n "${LAN_IP_VAL:-}" ] && [ "${LAN_IP_VAL}" != "192.168.1.1" ]; then
             for cfg in \
               package/base-files/files/bin/config_generate \
               package/base-files/luci2/bin/config_generate \
               package/base-files/files/lib/preinit/00_preinit.conf; do
               [ -f "$cfg" ] && sed -i "s/192\.168\.1\.1/${LAN_IP_VAL}/g" "$cfg"
-            done
-          fi
-          if [ -n "${HOSTNAME_VAL:-}" ]; then
-            for cfg in \
-              package/base-files/files/bin/config_generate \
-              package/base-files/luci2/bin/config_generate; do
-              [ -f "$cfg" ] && sed -i -E \
-                -e "s/hostname='(OpenWrt|ImmortalWrt|PonWrt|PonWRT-TYFZA1)'/hostname='${HOSTNAME_VAL}'/g" \
-                -e "s/hostname=\"(OpenWrt|ImmortalWrt|PonWrt|PonWRT-TYFZA1)\"/hostname=\"${HOSTNAME_VAL}\"/g" "$cfg"
             done
           fi
 
@@ -1665,9 +1648,9 @@ jobs:
 
           {
             echo '#!/bin/sh'
-            printf "LAN_IP='%s'\nHOSTNAME_VAL='%s'\nLOGIN_USER='%s'\nLOGIN_PASS_HASH='%s'\nHAS_CUSTOM_PASS='%s'\nCOUNTRY_CODE='%s'\nTZ_NAME='%s'\nTZ_POSIX='%s'\n" \
+            printf "LAN_IP='%s'\nHOSTNAME_VAL='%s'\nLOGIN_USER='%s'\nLOGIN_PASS_HASH='%s'\nHAS_CUSTOM_PASS='%s'\nCOUNTRY_CODE='%s'\nTZ_NAME='%s'\nTZ_POSIX='%s'\nENABLE_ARGON='%s'\n" \
               "${LAN_IP_VAL}" "${HOSTNAME_VAL}" "${LOGIN_USER_VAL}" "${LOGIN_PASS_HASH}" "${HAS_CUSTOM_PASS}" \
-              "${COUNTRY_VAL}" "${TZ_NAME}" "${TZ_POSIX}"
+              "${COUNTRY_VAL}" "${TZ_NAME}" "${TZ_POSIX}" "${ENABLE_ARGON}"
             cat << 'UCIEOF'
           if [ -n "${LAN_IP}" ]; then
             uci set network.lan.ipaddr="${LAN_IP}"
@@ -1685,6 +1668,9 @@ jobs:
 
           if [ -f /etc/config/luci ]; then
             uci set luci.main.lang='zh_cn'
+            if [ "${ENABLE_ARGON}" = "Y" ] && [ -d /www/luci-static/argon ]; then
+              uci set luci.main.mediaurlbase='/luci-static/argon'
+            fi
             uci commit luci
           fi
 
@@ -1816,14 +1802,16 @@ jobs:
           cp -f "$BASE_CFG_SRC" /tmp/mod_plan/upstream_base.config
           echo "[OK] 已锁定上游基础配置: ${BASE_CFG_SRC}"
 
-          write_base_config() {
-            cd "$OWRT_DIR"
-            rm -rf tmp .config
-            cp -f /tmp/mod_plan/upstream_base.config .config
+          # 基于上游完整基础配置直接生成待传入 TYFZA1_CONFIG 的配置文件
+          # （关键：绝不在 port/scripts/build.sh 应用 RTL9617C Overlay 前运行 make defconfig，
+          #   防止 luci-app-tyfza1-pon、RTL9617C 目标架构与原生光猫组件被预检 defconfig 误删！）
+          generate_edition_config() {
+            local edition="$1" out_cfg="$2"
+            cp -f /tmp/mod_plan/upstream_base.config "$out_cfg"
 
-            # 仅移除非必要大型产物开关，完整保留上游 RTL9617C 目标架构、内核、DEVEL/TOOLCHAINOPTS、PE、OMCI 与 FIT 配置
-            sed -i -E '/^(# )?CONFIG_(SDK|IB|MAKE_TOOLCHAIN|ALL|ALL_KMODS|ALL_NONSHARED|GDB|CCACHE)(=| is not set)/d' .config
-            sed -i '/CONFIG_FEED_nikki/d; /CONFIG_FEED_video/d' .config
+            # 仅移除非必要大型产物开关，完整保留上游 RTL9617C 目标架构、内核、luci-app-tyfza1-pon、OMCI、PE 与 FIT 配置
+            sed -i -E '/^(# )?CONFIG_(SDK|IB|MAKE_TOOLCHAIN|ALL|ALL_KMODS|ALL_NONSHARED|GDB|CCACHE)(=| is not set)/d' "$out_cfg"
+            sed -i '/CONFIG_FEED_nikki/d; /CONFIG_FEED_video/d' "$out_cfg"
 
             {
               echo "# CONFIG_FEED_nikki is not set"
@@ -1847,32 +1835,39 @@ jobs:
               if [ -n "${LAN_IP_VAL:-}" ]; then
                 echo "CONFIG_TARGET_PREINIT_IP=\"${LAN_IP_VAL}\""
               fi
-            } >> .config
+            } >> "$out_cfg"
 
-            python3 - "$EN_STD_PLG" << 'PYEOF'
+            python3 - "$edition" "$out_cfg" "$EN_STD_PLG" "$EN_PRO_PLG" "$OWRT_DIR" << 'PYEOF'
           import json
+          import os
           import re
           import sys
 
-          en_std = sys.argv[1]
+          edition, out_cfg, en_std, en_pro, owrt_dir = sys.argv[1:6]
           std_mods = json.load(open("/tmp/mod_plan/std_modules.json", encoding="utf-8"))
           pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
           ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
 
-          cfg_text = open(".config", encoding="utf-8").read()
+          cfg_text = open(out_cfg, encoding="utf-8").read()
           def drop_pkg(txt: str, p: str) -> str:
               txt = re.sub(rf'^CONFIG_PACKAGE_{re.escape(p)}=[ym]\n?', '', txt, flags=re.M)
               txt = re.sub(rf'^#\s*CONFIG_PACKAGE_{re.escape(p)}\s+is not set\n?', '', txt, flags=re.M)
               return txt
 
-          lines, has_argon = [], False
+          lines = []
+          has_argon = False
+          active_pos = set()
+          active_neg = set()
+
           if en_std == "Y":
               for m in std_mods:
                   pkg = m["pkg"]
                   cfg_text = drop_pkg(cfg_text, pkg)
                   if m.get("neg"):
+                      active_neg.add(pkg)
                       lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
                   else:
+                      active_pos.add(pkg)
                       if pkg == "luci-theme-argon":
                           has_argon = True
                       lines.append(f"CONFIG_PACKAGE_{pkg}=y")
@@ -1884,189 +1879,92 @@ jobs:
           else:
               lines.extend(["CONFIG_PACKAGE_luci-theme-bootstrap=y", "# CONFIG_PACKAGE_luci-theme-argon is not set"])
 
-          std_pos_set = {m["pkg"] for m in std_mods if not m.get("neg")} if en_std == "Y" else set()
-          std_neg_set = {m["pkg"] for m in std_mods if m.get("neg")} if en_std == "Y" else set()
-          if "nikki" in std_pos_set or "luci-app-nikki" in std_pos_set:
-              for req_pkg in ("yq", "kmod-dummy", "ip-full"):
-                  if req_pkg not in std_neg_set:
+          if edition == "Pro" and en_pro == "Y":
+              for m in pro_mods:
+                  pkg = m["pkg"]
+                  cfg_text = drop_pkg(cfg_text, pkg)
+                  if m.get("neg"):
+                      active_neg.add(pkg)
+                      active_pos.discard(pkg)
+                      lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
+                  else:
+                      active_pos.add(pkg)
+                      lines.append(f"CONFIG_PACKAGE_{pkg}=y")
+              for m in ext_pro_mods:
+                  pkg = m["pkg"]
+                  cfg_text = drop_pkg(cfg_text, pkg)
+                  active_pos.add(pkg)
+                  lines.append(f"CONFIG_PACKAGE_{pkg}=y")
+                  if pkg.startswith("luci-app-"):
+                      i18n_pkg = f"luci-i18n-{pkg[len('luci-app-'):]}-zh-cn"
+                      po_dir = os.path.join(owrt_dir, "package", pkg, "po", "zh_Hans")
+                      if os.path.isdir(po_dir) and any(fn.endswith(".po") for fn in os.listdir(po_dir)):
+                          cfg_text = drop_pkg(cfg_text, i18n_pkg)
+                          lines.append(f"CONFIG_PACKAGE_{i18n_pkg}=y")
+          else:
+              # Std 规格：显式禁用所有 Pro 专属套件与原版 mihomo
+              for pkg in (
+                  [m["pkg"] for m in pro_mods if not m.get("neg")]
+                  + [m["pkg"] for m in ext_pro_mods]
+                  + ["mihomo", "mihomo-meta", "mihomo-alpha"]
+              ):
+                  if pkg not in active_pos:
+                      cfg_text = drop_pkg(cfg_text, pkg)
+                      lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
+
+          # 启用 Nikki 时：禁用原版 mihomo，并显式写入 curl（由 build.sh 从 packages feed 自动安装）与运行期核心依赖
+          if "nikki" in active_pos or "luci-app-nikki" in active_pos:
+              for m_pkg in ("mihomo", "mihomo-meta", "mihomo-alpha"):
+                  cfg_text = drop_pkg(cfg_text, m_pkg)
+                  lines.append(f"# CONFIG_PACKAGE_{m_pkg} is not set")
+              for req_pkg in ("curl", "ca-bundle", "yq", "kmod-dummy", "ip-full"):
+                  if req_pkg not in active_neg:
                       cfg_text = drop_pkg(cfg_text, req_pkg)
                       lines.append(f"CONFIG_PACKAGE_{req_pkg}=y")
 
-          for pkg in (
-              [m["pkg"] for m in pro_mods if not m.get("neg")]
-              + [m["pkg"] for m in ext_pro_mods]
-              + ["mihomo", "mihomo-meta", "mihomo-alpha"]
-          ):
-              if pkg not in std_pos_set:
-                  cfg_text = drop_pkg(cfg_text, pkg)
-                  lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
-
-          cfg_text = cfg_text.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
-          open(".config", "w", encoding="utf-8").write(cfg_text)
-          PYEOF
-            cd "$TYFZA1_ROOT"
-          }
-
-          append_pro_config() {
-            [ "$EN_PRO_PLG" = "Y" ] || return 0
-            cd "$OWRT_DIR"
-            python3 - << 'PYEOF'
-          import json
-          import os
-          import re
-
-          pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
-          ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
-
-          cfg_text = open(".config", encoding="utf-8").read()
-          extra_lines = []
-          for m in pro_mods:
-              pkg = m["pkg"]
-              cfg_text = re.sub(rf'^#\s*CONFIG_PACKAGE_{re.escape(pkg)}\s+is not set\n?', '', cfg_text, flags=re.M)
-              if m.get("neg"):
-                  cfg_text = re.sub(rf'^CONFIG_PACKAGE_{re.escape(pkg)}=[ym]\n?', '', cfg_text, flags=re.M)
-                  extra_lines.append(f"# CONFIG_PACKAGE_{pkg} is not set")
-              else:
-                  extra_lines.append(f"CONFIG_PACKAGE_{pkg}=y")
-
-          neg_pro_pkgs = {m["pkg"] for m in pro_mods if m.get("neg")}
-          if any((not m.get("neg")) and m["pkg"] in ("nikki", "luci-app-nikki") for m in pro_mods):
-              extra_lines.extend([
-                  "# CONFIG_PACKAGE_mihomo is not set",
-                  "# CONFIG_PACKAGE_mihomo-meta is not set",
-                  "# CONFIG_PACKAGE_mihomo-alpha is not set",
-              ])
-              for req_pkg in ("yq", "kmod-dummy", "ip-full"):
-                  if req_pkg in neg_pro_pkgs:
-                      continue
-                  cfg_text = re.sub(rf'^#\s*CONFIG_PACKAGE_{re.escape(req_pkg)}\s+is not set\n?', '', cfg_text, flags=re.M)
-                  extra_lines.append(f"CONFIG_PACKAGE_{req_pkg}=y")
-
-          indexed_pkgs = set()
-          for idx_name in (os.listdir("feeds") if os.path.isdir("feeds") else []):
-              if idx_name.endswith(".index"):
+          # 自动扫描已落盘本地 package/* 的 DEPENDS:=，把上游 packages/luci feed 依赖显式写入配置，
+          # 确保 build.sh 选择性 feeds install 不会漏装本地插件的外部库依赖
+          feed_pkgs = set()
+          for idx_fn in ("packages.index", "luci.index"):
+              idx_p = os.path.join(owrt_dir, "feeds", idx_fn)
+              if os.path.isfile(idx_p):
                   try:
-                      indexed_pkgs.update(re.findall(r'^Package:\s*(\S+)', open(os.path.join("feeds", idx_name), encoding="utf-8", errors="ignore").read(), flags=re.M))
+                      feed_pkgs.update(re.findall(r'^Package:\s*(\S+)', open(idx_p, encoding="utf-8", errors="ignore").read(), flags=re.M))
                   except Exception:
                       pass
+          if feed_pkgs:
+              extra_feed_deps = set()
+              for pkg in sorted(active_pos):
+                  mk_p = os.path.join(owrt_dir, "package", pkg, "Makefile")
+                  if not os.path.isfile(mk_p):
+                      continue
+                  mk_txt = open(mk_p, encoding="utf-8", errors="ignore").read()
+                  for dm in re.findall(r'DEPENDS[+:]*=(.*)', mk_txt):
+                      for tok in dm.split():
+                          tok = tok.strip("\\")
+                          if not tok.startswith("+") or tok.startswith("+@"):
+                              continue
+                          dep = tok[1:]
+                          if ":" in dep:
+                              cond, dep = dep.rsplit(":", 1)
+                              if cond.startswith("!"):
+                                  continue
+                          if dep in feed_pkgs and dep not in active_pos and dep not in active_neg and not dep.startswith("mihomo"):
+                              extra_feed_deps.add(dep)
+              for dep in sorted(extra_feed_deps):
+                  cfg_text = drop_pkg(cfg_text, dep)
+                  lines.append(f"CONFIG_PACKAGE_{dep}=y")
+                  print(f"  [自动依赖] 为本地套件追加上游 Feed 依赖: CONFIG_PACKAGE_{dep}=y")
 
-          def has_real_zh_i18n(pkg_name: str, i18n_pkg: str) -> bool:
-              if i18n_pkg in indexed_pkgs:
-                  return True
-              local_dir = os.path.join("package", pkg_name)
-              local_mk = os.path.join(local_dir, "Makefile")
-              po_dir = os.path.join(local_dir, "po", "zh_Hans")
-              if os.path.isfile(local_mk) and os.path.isdir(po_dir):
-                  mk_txt = open(local_mk, encoding="utf-8", errors="ignore").read()
-                  if "luci.mk" in mk_txt and any(fn.endswith(".po") for fn in os.listdir(po_dir)):
-                      return True
-              return False
-
-          for m in ext_pro_mods:
-              pkg = m["pkg"]
-              cfg_text = re.sub(rf'^#\s*CONFIG_PACKAGE_{re.escape(pkg)}\s+is not set\n?', '', cfg_text, flags=re.M)
-              extra_lines.append(f"CONFIG_PACKAGE_{pkg}=y")
-              if pkg.startswith("luci-app-"):
-                  i18n_pkg = f"luci-i18n-{pkg[len('luci-app-'):]}-zh-cn"
-                  if has_real_zh_i18n(pkg, i18n_pkg):
-                      cfg_text = re.sub(rf'^#\s*CONFIG_PACKAGE_{re.escape(i18n_pkg)}\s+is not set\n?', '', cfg_text, flags=re.M)
-                      extra_lines.append(f"CONFIG_PACKAGE_{i18n_pkg}=y")
-
-          if extra_lines:
-              cfg_text = cfg_text.rstrip("\n") + "\n" + "\n".join(extra_lines) + "\n"
-          open(".config", "w", encoding="utf-8").write(cfg_text)
+          cfg_text = cfg_text.rstrip("\n") + "\n" + "\n".join(lines) + "\n"
+          open(out_cfg, "w", encoding="utf-8").write(cfg_text)
+          print(f"[OK][{edition}] 已基于上游基础配置生成 TYFZA1_CONFIG: {out_cfg} (新增/覆写 {len(lines)} 项)")
           PYEOF
-            cd "$TYFZA1_ROOT"
           }
 
           audit_config_file() {
-            local edition="$1" stage="${2:-pre}"
-            cd "$OWRT_DIR"
-            python3 - "$edition" "$EN_STD_PLG" "$EN_PRO_PLG" "$stage" "${UPSTREAM_MANAGED_ARGON:-false}" << 'PYEOF'
-          import json
-          import os
-          import re
-          import sys
-
-          edition, en_std, en_pro, stage, upstream_argon = sys.argv[1:6]
-          std_mods = json.load(open("/tmp/mod_plan/std_modules.json", encoding="utf-8"))
-          pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
-          ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
-
-          cfg_text = open(".config", encoding="utf-8").read()
-          builtin_pkgs = set(re.findall(r'^CONFIG_PACKAGE_([a-zA-Z0-9._+-]+)=y$', cfg_text, flags=re.M))
-
-          std_pos = [m for m in std_mods if not m.get("neg")]
-          active_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] in builtin_pkgs]
-          missing_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] not in builtin_pkgs]
-
-          # 首轮预检时，上游 build.sh 尚未创建 package/luci-theme-argon 受管符号链接，属预期延迟生效
-          deferred_argon = (
-              stage == "pre"
-              and upstream_argon == "true"
-              and "luci-theme-argon" in missing_std
-              and not os.path.exists("package/luci-theme-argon")
-          )
-          warn_missing_std = [p for p in missing_std if not (deferred_argon and p == "luci-theme-argon")]
-
-          active_pro, missing_pro, active_ext_pro, missing_ext_pro = [], [], [], []
-          if edition == "Pro" and en_pro == "Y":
-              pro_pos = [m for m in pro_mods if not m.get("neg")]
-              active_pro = [m["pkg"] for m in pro_pos if m["pkg"] in builtin_pkgs]
-              missing_pro = [m["pkg"] for m in pro_pos if m["pkg"] not in builtin_pkgs]
-              for m in ext_pro_mods:
-                  pkg = m["pkg"]
-                  if pkg in builtin_pkgs:
-                      active_ext_pro.append(pkg)
-                  else:
-                      missing_ext_pro.append(pkg)
-
-          open(f"/tmp/mod_plan/audit-{edition}.json", "w", encoding="utf-8").write(json.dumps({
-              "edition": edition, "stage": stage,
-              "active_std": active_std, "missing_std": missing_std,
-              "active_pro": active_pro, "missing_pro": missing_pro,
-              "active_ext_pro": active_ext_pro, "missing_ext_pro": missing_ext_pro,
-          }, ensure_ascii=False))
-
-          tag = "编译后终审" if stage == "post" else "编译前预审"
-          print(f"[{edition}][{tag}] 严格审计通过: Std(=y)={len(active_std)}/{len(std_pos) if en_std=='Y' else 0}, Pro(=y)={len(active_pro)}, 扩展Pro(=y)={len(active_ext_pro)}")
-          if deferred_argon:
-              print("  [提示] luci-theme-argon 由上游 build.sh 原生托管，已保留写入 TYFZA1_CONFIG，待 build.sh 创建受管符号链接后自动激活")
-
-          def hint_pkg_deps(pkg_list):
-              info_path = "tmp/.packageinfo"
-              if not pkg_list or not os.path.isfile(info_path):
-                  return
-              txt = open(info_path, encoding="utf-8", errors="ignore").read()
-              for p in pkg_list:
-                  m = re.search(rf'^Package:\s*{re.escape(p)}\n(.*?)(?:\n\n|\Z)', txt, flags=re.M | re.S)
-                  if not m:
-                      print(f"  [诊断] 套件 '{p}' 不存在于 tmp/.packageinfo（上游 Feeds 未收录该包）")
-                  else:
-                      dm = re.search(r'^Depends:\s*(.+)$', m.group(1), flags=re.M)
-                      print(f"  [诊断] 套件 '{p}' 存在但未被 Kconfig 选中，Depends: {dm.group(1) if dm else '(无)'}")
-
-          if warn_missing_std:
-              print(f"::warning::[{edition}][{tag}] 未以 =y 写入的 Std 模块: {warn_missing_std}")
-              hint_pkg_deps(warn_missing_std)
-          if missing_pro:
-              print(f"::warning::[{edition}][{tag}] 未以 =y 写入的 Pro 模块: {missing_pro}")
-              hint_pkg_deps(missing_pro)
-          if missing_ext_pro:
-              print(f"::error::[{edition}][{tag}] 扩展 Pro 模块未能成功写入配置: {missing_ext_pro}", file=sys.stderr)
-              sys.exit(1)
-          PYEOF
-            cd "$TYFZA1_ROOT"
-          }
-
-          verify_and_audit_modules() {
             local edition="$1"
             cd "$OWRT_DIR"
-            if ! make defconfig; then
-              echo "::warning::[${edition}] make defconfig 失败，改用 -j1 V=s 输出详细错误诊断..."
-              make defconfig -j1 V=s
-            fi
-            sed -i 's/^CONFIG_FEED_nikki=y/# CONFIG_FEED_nikki is not set/g; s/^CONFIG_FEED_video=y/# CONFIG_FEED_video is not set/g' .config
 
             if grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' .config; then
               if grep -qE '^CONFIG_PACKAGE_mihomo.*=y$' .config; then
@@ -2081,30 +1979,68 @@ jobs:
               fi
             fi
 
-            cd "$TYFZA1_ROOT"
-            audit_config_file "$edition" "pre"
-          }
+            python3 - "$edition" "$EN_STD_PLG" "$EN_PRO_PLG" << 'PYEOF'
+          import json
+          import os
+          import re
+          import sys
 
-          safe_download() {
-            cd "$OWRT_DIR"
-            local rc=0
-            run_interruptible make download -j"${DL_JOBS}" || rc=$?
-            if [ "$rc" -ne 0 ]; then
-              [ "$CANCELLED" -eq 1 ] || [ "$rc" -ge 128 ] && exit "$rc"
-              rc=0; run_interruptible make download -j"${BUILD_JOBS}" || rc=$?
-              if [ "$rc" -ne 0 ]; then
-                [ "$CANCELLED" -eq 1 ] || [ "$rc" -ge 128 ] && exit "$rc"
-                run_interruptible make download -j4 V=s
-              fi
-            fi
-            local bad_files
-            bad_files=$(find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" ! -name "*.sig" ! -name "*.sha256" 2>/dev/null || true)
-            if [ -n "$bad_files" ]; then
-              echo "::warning::侦测到残损下载文件，删除后立即重拉补齐:"
-              printf '%s\n' "$bad_files"
-              find dl -maxdepth 1 -type f -size -512c ! -name "*.hash" ! -name "*.asc" ! -name "*.sig" ! -name "*.sha256" -delete
-              run_interruptible make download -j4 V=s
-            fi
+          edition, en_std, en_pro = sys.argv[1:4]
+          std_mods = json.load(open("/tmp/mod_plan/std_modules.json", encoding="utf-8"))
+          pro_mods = json.load(open("/tmp/mod_plan/pro_modules.json", encoding="utf-8"))
+          ext_pro_mods = json.load(open("/tmp/mod_plan/extra_pro_modules.json", encoding="utf-8"))
+
+          cfg_text = open(".config", encoding="utf-8").read()
+          builtin_pkgs = set(re.findall(r'^CONFIG_PACKAGE_([a-zA-Z0-9._+-]+)=y$', cfg_text, flags=re.M))
+
+          std_pos = [m for m in std_mods if not m.get("neg")]
+          active_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] in builtin_pkgs]
+          missing_std = [m["pkg"] for m in std_pos if en_std == "Y" and m["pkg"] not in builtin_pkgs]
+
+          active_pro, missing_pro, active_ext_pro, missing_ext_pro = [], [], [], []
+          if edition == "Pro" and en_pro == "Y":
+              pro_pos = [m for m in pro_mods if not m.get("neg")]
+              active_pro = [m["pkg"] for m in pro_pos if m["pkg"] in builtin_pkgs]
+              missing_pro = [m["pkg"] for m in pro_pos if m["pkg"] not in builtin_pkgs]
+              for m in ext_pro_mods:
+                  pkg = m["pkg"]
+                  if pkg in builtin_pkgs:
+                      active_ext_pro.append(pkg)
+                  else:
+                      missing_ext_pro.append(pkg)
+
+          open(f"/tmp/mod_plan/audit-{edition}.json", "w", encoding="utf-8").write(json.dumps({
+              "edition": edition, "stage": "post",
+              "active_std": active_std, "missing_std": missing_std,
+              "active_pro": active_pro, "missing_pro": missing_pro,
+              "active_ext_pro": active_ext_pro, "missing_ext_pro": missing_ext_pro,
+          }, ensure_ascii=False))
+
+          print(f"[{edition}][编译后终审] 严格审计通过: Std(=y)={len(active_std)}/{len(std_pos) if en_std=='Y' else 0}, Pro(=y)={len(active_pro)}, 扩展Pro(=y)={len(active_ext_pro)}")
+
+          def hint_pkg_deps(pkg_list):
+              info_path = "tmp/.packageinfo"
+              if not pkg_list or not os.path.isfile(info_path):
+                  return
+              txt = open(info_path, encoding="utf-8", errors="ignore").read()
+              for p in pkg_list:
+                  m = re.search(rf'^Package:\s*{re.escape(p)}\n(.*?)(?:\n\n|\Z)', txt, flags=re.M | re.S)
+                  if not m:
+                      print(f"  [诊断] 套件 '{p}' 不存在于 tmp/.packageinfo（上游 Feeds 未收录该包）")
+                  else:
+                      dm = re.search(r'^Depends:\s*(.+)$', m.group(1), flags=re.M)
+                      print(f"  [诊断] 套件 '{p}' 存在但未被 Kconfig 选中，Depends: {dm.group(1) if dm else '(无)'}")
+
+          if missing_std:
+              print(f"::warning::[{edition}] 未以 =y 写入的 Std 模块: {missing_std}")
+              hint_pkg_deps(missing_std)
+          if missing_pro:
+              print(f"::warning::[{edition}] 未以 =y 写入的 Pro 模块: {missing_pro}")
+              hint_pkg_deps(missing_pro)
+          if missing_ext_pro:
+              print(f"::error::[{edition}] 扩展 Pro 模块未能成功写入配置: {missing_ext_pro}", file=sys.stderr)
+              sys.exit(1)
+          PYEOF
             cd "$TYFZA1_ROOT"
           }
 
@@ -2151,11 +2087,19 @@ jobs:
             echo ">>> 构建 TYFZA1 (2.5G 口版 RTL9617C) | 版本: ${EDITION} | 线程: -j${BUILD_JOBS}"
             echo "================================================================="
 
+            if [ "$EDITION" = "Pro" ] && [ -d /tmp/staged_pro_pkgs ]; then
+              echo ">>> 落盘 Pro 专属原生本地套件至 sources/openwrt/package/..."
+              for pdir in /tmp/staged_pro_pkgs/*; do
+                [ -d "$pdir" ] || continue
+                pname=$(basename "$pdir")
+                rm -rf "$OWRT_DIR/package/$pname"
+                cp -rf "$pdir" "$OWRT_DIR/package/$pname"
+                echo "  [OK] 已落盘 package/${pname}"
+              done
+              rm -rf "$OWRT_DIR/tmp"
+            fi
+
             if [ "$FIRST_PASS" = "true" ]; then
-              write_base_config
-              if [ "$EDITION" = "Pro" ]; then append_pro_config; fi
-              verify_and_audit_modules "$EDITION"
-              safe_download
               FIRST_PASS="false"
             else
               rm -rf /tmp/init_logs
@@ -2163,9 +2107,6 @@ jobs:
               if [ "$AVAIL_KB" -gt 0 ] && [ "$AVAIL_KB" -lt 6291456 ]; then
                 echo "::warning::根分区剩余可用空间仅 $((AVAIL_KB / 1024)) MiB（低于 6 GiB），增量编译可能空间吃紧！"
               fi
-              append_pro_config
-              verify_and_audit_modules "$EDITION"
-              safe_download
               # 仅清理 rootfs 与上次输出镜像，保留 toolchain/kernel/PE/OMCI 与 Std 已编译中间产物实现高速增量编译
               find "$OWRT_DIR/bin/targets" -maxdepth 3 -type f -delete 2>/dev/null || true
               rm -rf "$OWRT_DIR"/build_dir/target-*/root* \
@@ -2174,28 +2115,13 @@ jobs:
                 "$OWRT_DIR"/build_dir/target-*/linux-*/tmp
             fi
 
-            # 导出已通过严格审计的 .config（使用仓库相对路径传入 TYFZA1_CONFIG，同时兼容直接读取与 $REPO_ROOT 拼接）
+            # 直接基于上游完整基础配置生成本轮 TYFZA1_CONFIG（使用仓库相对路径传入 build.sh）
             EDITION_CFG_REL="artifacts/configs/tyfza1-${EDITION}.config"
-            cp -f "$OWRT_DIR/.config" "$TYFZA1_ROOT/$EDITION_CFG_REL"
-            # 若 luci-theme-argon 由上游 build.sh 托管，首次 defconfig 尚无其符号链接，需确保导出配置保留勾选状态
-            if [ "${UPSTREAM_MANAGED_ARGON:-false}" = "true" ]; then
-              sed -i -E '/^(# )?CONFIG_PACKAGE_luci-theme-(argon|bootstrap)(=| is not set)/d' "$TYFZA1_ROOT/$EDITION_CFG_REL"
-              if [ "$ENABLE_ARGON" = "Y" ]; then
-                {
-                  echo "CONFIG_PACKAGE_luci-theme-argon=y"
-                  echo "# CONFIG_PACKAGE_luci-theme-bootstrap is not set"
-                } >> "$TYFZA1_ROOT/$EDITION_CFG_REL"
-              else
-                {
-                  echo "CONFIG_PACKAGE_luci-theme-bootstrap=y"
-                  echo "# CONFIG_PACKAGE_luci-theme-argon is not set"
-                } >> "$TYFZA1_ROOT/$EDITION_CFG_REL"
-              fi
-            fi
+            generate_edition_config "$EDITION" "$TYFZA1_ROOT/$EDITION_CFG_REL"
 
-            # 严格依据当前版本已校验的 .config 动态同步预置 arm64 mihomo 核心
+            # 严格依据本轮 TYFZA1_CONFIG 动态同步预置 arm64 mihomo 核心
             EXPECT_NIKKI="false"
-            if grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$OWRT_DIR/.config" && [ -s /tmp/mihomo-smart ]; then
+            if grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' "$TYFZA1_ROOT/$EDITION_CFG_REL" && [ -s /tmp/mihomo-smart ]; then
               EXPECT_NIKKI="true"
               mkdir -p "$OWRT_DIR/files/usr/libexec" "$OWRT_DIR/files/usr/bin"
               cp -f /tmp/mihomo-smart "$OWRT_DIR/files/usr/libexec/mihomo"
@@ -2206,7 +2132,7 @@ jobs:
               rm -f "$OWRT_DIR/files/usr/libexec/mihomo" "$OWRT_DIR/files/usr/bin/mihomo"
             fi
 
-            # 调用 PonWRT-TYFZA1 原生 build.sh（编译 OpenWrt + RTL9617C 原生 PE + OMCI + FIT 签名），内置三阶降并发容错重试
+            # 调用 PonWRT-TYFZA1 原生 build.sh（应用 RTL9617C Overlay + 锁定 Feeds + defconfig + 编译 PE/OMCI/OpenWrt/FIT），内置三阶降并发容错重试
             BUILD_LOG="$TYFZA1_ROOT/artifacts/build-${EDITION}.log"
             MAKE_RC=0
             set +e
@@ -2227,8 +2153,8 @@ jobs:
               fi
             fi
 
-            # 编译后二次终审真实生效的 .config（同步记录上游托管的 luci-theme-argon 并检测 build.sh 是否意外丢包）
-            audit_config_file "$EDITION" "post"
+            # 编译后终审真实生效的 sources/openwrt/.config（确认 Std/Pro/Argon/Nikki/yq 全部正确落盘）
+            audit_config_file "$EDITION"
 
             # 编译后配置与 Rootfs 产物防静默覆盖审计（确认 build.sh 未冲掉已选插件与预置二进制）
             if [ "$EXPECT_NIKKI" = "true" ]; then
