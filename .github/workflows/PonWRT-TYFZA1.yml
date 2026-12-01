@@ -6,7 +6,7 @@ name: 编译 PonWRT-TYFZA1 光猫固件 (2.5G口 RTL9617C · 模块化参数版 
 # （底层驱动、RTL9617C 原生 PE/OMCI/FIT 签名与锁定源码完全沿用 LeoooChen/PonWRT-TYFZA1 build-release.yml 方案）
 # （v2 同步吸收 PonWrt1-v11 防卡死加固：步骤级超限、Git/Curl/APT 硬超时、防交互提示、后台心跳进度监控与进程树清理）
 # （v3 新增 yq 自动兜底：上游 Feeds 未收录 yq 时，自动拉取官方 mikefarah/yq arm64 静态二进制并封装为原生 package/yq 套件）
-# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突）
+# （v4 全面加固：相对路径 TYFZA1_CONFIG、保留上游 DEVEL/TOOLCHAINOPTS、rtp2httpd/luci 路径规范化、Step 5 安装顺序重排、yq 防 strip 双重白名单、defconfig 自动识别、编译后 Rootfs 审计与失败日志上传；修复 rstrip.sh 补丁触发 GitHub Actions 表达式校验冲突；v4.2 将顶层 TARGET_ARCH 更名为 DEVICE_ARCH 避免与 GNU Make 内建隐式规则变量冲突导致 scripts/config/conf 编译失败）
 # =============================================================================
 env:
   # ---------------------------------------------------------------------------
@@ -36,7 +36,7 @@ env:
   DEVICE_PROFILE: 'tyfza1_rtl9617c'
   DEVICE_NAME: 'TYFZA1 (2.5G 口版 · RTL9617C)'
   DEVICE_SPEC: 'RTL9617C 四核 Cortex-A55 (arm64) · 2.5G LAN · 原生 PE/OMCI · FIT 签名'
-  TARGET_ARCH: 'arm64'           # 处理器架构（RTL9617C 为 aarch64/arm64，对应 mihomo arm64 与 Rust aarch64-unknown-linux-musl）
+  DEVICE_ARCH: 'arm64'           # 处理器架构（RTL9617C 为 aarch64/arm64，对应 mihomo arm64 与 Rust aarch64-unknown-linux-musl）
 
   # ---------------------------------------------------------------------------
   # 四、固件规格（Std / Pro 增量双版本）
@@ -269,7 +269,7 @@ jobs:
           DEV_PROF="${DEVICE_PROFILE:-tyfza1_rtl9617c}"
           DEV_NAME="${DEVICE_NAME:-TYFZA1 (2.5G 口版 · RTL9617C)}"
           DEV_SPEC="${DEVICE_SPEC:-RTL9617C 四核 Cortex-A55 (arm64) · 2.5G LAN · 原生 PE/OMCI · FIT 签名}"
-          ARCH_VAL="${TARGET_ARCH:-arm64}"
+          ARCH_VAL="${DEVICE_ARCH:-arm64}"
 
           UPSTREAM_CHK=$(norm_yn "${UPSTREAM_CHECK:-Y}")
           TRACK_PLG=$(norm_yn "${TRACK_PLUGINS:-N}")
@@ -836,7 +836,7 @@ jobs:
               "RT_REPO": "rt_repo", "RT_TAG": "rt_tag", "RT_ASSET": "rt_asset",
               "BASE_CONFIG_FILE_VAL": "base_config_file",
               "DEVICE_PROFILE_VAL": "device_profile", "DEVICE_NAME_VAL": "device_name",
-              "DEVICE_SPEC_VAL": "device_spec", "TARGET_ARCH_VAL": "target_arch",
+              "DEVICE_SPEC_VAL": "device_spec", "DEVICE_ARCH_VAL": "target_arch",
               "VARIANTS": "variants", "EDITION_LABEL": "edition_label", "VARIANTS_SLUG": "variants_slug",
               "LAN_IP_VAL": "lan_ip", "HOSTNAME_VAL": "hostname", "LOGIN_USER_VAL": "login_user",
               "COUNTRY_VAL": "country_code", "TZ_NAME": "tz_name", "TZ_POSIX": "tz_posix",
@@ -940,7 +940,7 @@ jobs:
           if [ "$NEED_NIKKI" = "true" ]; then
             (
               set -euo pipefail
-              MIHOMO_ARCH="${TARGET_ARCH_VAL:-arm64}"
+              MIHOMO_ARCH="${DEVICE_ARCH_VAL:-arm64}"
               ELF_REGEX="aarch64|arm64"
               CURL_SAFE=(curl -fsSL --retry 3 --retry-delay 3 --connect-timeout 15 --max-time 120 --speed-limit 1024 --speed-time 30)
               rm -rf /tmp/mihomo-smart*
@@ -1282,7 +1282,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: tyfza1/sources/openwrt/dl
-          key: tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-${{ hashFiles('tyfza1/port/sources.lock.json', 'tyfza1/configs/feeds.conf', 'tyfza1/configs/*config*') }}
+          key: tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-${{ hashFiles('tyfza1/port/sources.lock.json', 'tyfza1/configs/feeds.conf', 'tyfza1/configs/*config*', 'tyfza1/port/configs/*config*') }}
           restore-keys: |
             tyfza1-dl-${{ steps.init.outputs.variants_slug }}-${{ steps.init.outputs.mod_hash }}-
             tyfza1-dl-${{ steps.init.outputs.variants_slug }}-
@@ -1405,8 +1405,8 @@ jobs:
               || [ -n "$(find -L feeds package -maxdepth 6 -type f -path '*/yq/Makefile' -print -quit 2>/dev/null)" ]; then
               echo "[OK] 已确认上游 Feeds 存在 yq 套件，Nikki 运行期依赖完整"
             else
-              echo "[INFO] 上游 Feeds 未收录 yq（PonWRT-TYFZA1 锁定 OpenWrt 源默认不含 yq），自动拉取官方 mikefarah/yq (${TARGET_ARCH_VAL:-arm64}) 并封装为原生 package/yq 套件..."
-              YQ_ARCH="${TARGET_ARCH_VAL:-arm64}"
+              echo "[INFO] 上游 Feeds 未收录 yq（PonWRT-TYFZA1 锁定 OpenWrt 源默认不含 yq），自动拉取官方 mikefarah/yq (${DEVICE_ARCH_VAL:-arm64}) 并封装为原生 package/yq 套件..."
+              YQ_ARCH="${DEVICE_ARCH_VAL:-arm64}"
               rm -rf package/yq
               mkdir -p package/yq/files
 
@@ -1735,6 +1735,8 @@ jobs:
           set -euo pipefail
           source /tmp/build_lib.sh
 
+          # 清除可能污染 GNU Make 隐式规则或交叉编译链的环境变量
+          unset TARGET_ARCH TARGET_MACH ARCH SUBARCH CROSS_COMPILE
           export PATH="/usr/lib/llvm-18/bin:$PATH"
           export LC_ALL=C
           export GIT_TERMINAL_PROMPT=0
@@ -1970,7 +1972,10 @@ jobs:
           verify_and_audit_modules() {
             local edition="$1"
             cd "$OWRT_DIR"
-            make defconfig
+            if ! make defconfig; then
+              echo "::warning::[${edition}] make defconfig 失败，改用 -j1 V=s 输出详细错误诊断..."
+              make defconfig -j1 V=s
+            fi
             sed -i 's/^CONFIG_FEED_nikki=y/# CONFIG_FEED_nikki is not set/g; s/^CONFIG_FEED_video=y/# CONFIG_FEED_video is not set/g' .config
 
             if grep -qE '^CONFIG_PACKAGE_(nikki|luci-app-nikki)=y$' .config; then
